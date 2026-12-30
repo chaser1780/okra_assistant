@@ -224,6 +224,59 @@ class WebApiLongMemoryTests(unittest.TestCase):
         self.assertEqual(first["pid"], second["pid"])
         popen.assert_called_once()
 
+    def test_realtime_task_state_is_reused_after_api_controller_restart(self):
+        first_controller = TaskController(self.agent.root)
+        process = unittest.mock.MagicMock()
+        process.pid = 23456
+        process.poll.return_value = None
+        with patch("app.web_api_services.subprocess.Popen", return_value=process) as popen:
+            first = first_controller.run_task("realtime")
+
+        self.assertFalse(first["alreadyRunning"])
+        state_path = self.agent.root / "db" / "runtime" / "realtime_task.json"
+        self.assertEqual(23456, json.loads(state_path.read_text(encoding="utf-8"))["pid"])
+
+        restarted_controller = TaskController(self.agent.root)
+        with patch("app.web_api_services.process_matches_project", return_value=True), patch(
+            "app.web_api_services.subprocess.Popen"
+        ) as restarted_popen:
+            second = restarted_controller.run_task("realtime")
+
+        self.assertTrue(second["alreadyRunning"])
+        self.assertEqual(23456, second["pid"])
+        restarted_popen.assert_not_called()
+        popen.assert_called_once()
+
+    def test_realtime_task_status_reports_controller_process(self):
+        controller = TaskController(self.agent.root)
+        process = unittest.mock.MagicMock()
+        process.pid = 24567
+        process.poll.return_value = None
+        with patch("app.web_api_services.subprocess.Popen", return_value=process):
+            controller.run_task("realtime")
+        status = controller.task_status("realtime")
+        self.assertTrue(status["running"])
+        self.assertEqual(24567, status["pid"])
+        self.assertTrue(status["verified"])
+
+    def test_realtime_task_status_does_not_delete_state_owned_by_another_project(self):
+        state_path = self.agent.root / "db" / "runtime" / "realtime_task.json"
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(
+            json.dumps({
+                "schema_version": "realtime_task_runtime.v1",
+                "project_root": str(self.agent.root / "other"),
+                "pid": 9876,
+                "command_marker": "run_realtime_monitor.py",
+            }),
+            encoding="utf-8",
+        )
+        controller = TaskController(self.agent.root)
+        status = controller.task_status("realtime")
+        self.assertFalse(status["running"])
+        self.assertFalse(status["verified"])
+        self.assertTrue(state_path.exists())
+
     def test_automatic_realtime_run_skips_non_trading_day(self):
         controller = TaskController(self.agent.root)
         with patch("app.web_api_services.is_trading_day", return_value=False), patch(
@@ -235,6 +288,92 @@ class WebApiLongMemoryTests(unittest.TestCase):
         self.assertEqual(result["reason"], "non_trading_day")
         self.assertEqual(result["pid"], 0)
         popen.assert_not_called()
+
+    def test_automatic_realtime_run_blocks_stale_calendar(self):
+        self.agent.write_json(
+            "config/trading_calendar.json",
+            {
+                "source": "sse+szse",
+                "checked_at": "2020-01-01T00:00:00+00:00",
+                "coverage_start": "2020-01-01",
+                "coverage_end": "2030-12-31",
+                "holidays": [],
+                "makeup_trading_days": [],
+            },
+        )
+        controller = TaskController(self.agent.root)
+        with patch("app.web_api_services.subprocess.Popen") as popen:
+            result = controller.run_task("realtime", automatic=True)
+
+        self.assertTrue(result["skipped"])
+        self.assertEqual("trading_calendar_expired", result["reason"])
+        self.assertEqual("trading_calendar_expired", result["calendar"]["reason"])
+        popen.assert_not_called()
+
+    def test_automatic_realtime_run_blocks_calendar_date_outside_coverage(self):
+        from datetime import datetime, timezone
+
+        self.agent.write_json(
+            "config/trading_calendar.json",
+            {
+                "source": "sse+szse",
+                "checked_at": datetime.now(timezone.utc).isoformat(),
+                "coverage_start": "2000-01-01",
+                "coverage_end": "2000-12-31",
+                "holidays": [],
+                "makeup_trading_days": [],
+            },
+        )
+        controller = TaskController(self.agent.root)
+        with patch("app.web_api_services.subprocess.Popen") as popen:
+            result = controller.run_task("realtime", automatic=True)
+
+        self.assertTrue(result["skipped"])
+        self.assertEqual("trading_calendar_date_out_of_coverage", result["reason"])
+        popen.assert_not_called()
+
+    def test_automatic_realtime_run_skips_outside_trading_session(self):
+        controller = TaskController(self.agent.root)
+        with patch.object(controller, "_automatic_realtime_window", return_value="outside"), patch(
+            "app.web_api_services.subprocess.Popen"
+        ) as popen:
+            result = controller.run_task("realtime", automatic=True)
+
+        self.assertTrue(result["skipped"])
+        self.assertEqual(result["reason"], "outside_trading_session")
+        popen.assert_not_called()
+
+    def test_automatic_realtime_after_close_runs_once_per_day(self):
+        controller = TaskController(self.agent.root)
+        process = unittest.mock.MagicMock()
+        process.pid = 34567
+        process.poll.return_value = None
+        with patch.object(controller, "_automatic_realtime_window", side_effect=["after_close", "after_close", "after_close_done"]), patch(
+            "app.web_api_services.subprocess.Popen", return_value=process
+        ) as popen:
+            first = controller.run_task("realtime", automatic=True)
+            second = controller.run_task("realtime", automatic=True)
+
+        self.assertFalse(first.get("skipped", False))
+        self.assertTrue(second["skipped"])
+        self.assertEqual(second["reason"], "after_close_already_completed")
+        marker = json.loads((self.agent.root / "db" / "runtime" / "realtime_after_close.json").read_text(encoding="utf-8"))
+        self.assertEqual(marker["date"], today_str())
+        popen.assert_called_once()
+
+    def test_manual_realtime_run_is_not_limited_by_automatic_session_window(self):
+        controller = TaskController(self.agent.root)
+        process = unittest.mock.MagicMock()
+        process.pid = 45678
+        process.poll.return_value = None
+        with patch.object(controller, "_automatic_realtime_window", return_value="outside"), patch(
+            "app.web_api_services.subprocess.Popen", return_value=process
+        ) as popen:
+            result = controller.run_task("realtime", automatic=False)
+
+        self.assertFalse(result.get("skipped", False))
+        self.assertEqual(result["pid"], 45678)
+        popen.assert_called_once()
 
     def test_fund_detail_exposes_fund_memory(self):
         upsert_memory_record(

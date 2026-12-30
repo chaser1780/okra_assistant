@@ -559,18 +559,17 @@ class ValidationAndTradeTests(unittest.TestCase):
             net_buy_limit=555.0,
             dca_amount=33.0,
             report_mode="daily_report",
-            core_target_pct=40.0,
-            satellite_target_pct=25.0,
-            tactical_target_pct=15.0,
-            defense_target_pct=20.0,
-            rebalance_band_pct=6.0,
         )
         text = strategy_path.read_text(encoding="utf-8")
         self.assertIn('risk_profile = "conservative"', text)
         self.assertIn("daily_max_net_buy_amount = 555.0", text)
         self.assertIn('report_mode = "daily_report"', text)
-        self.assertIn("core_long_term = 40.0", text)
-        self.assertIn("rebalance_band_pct = 6.0", text)
+        # 静态配置目标与再平衡带宽已舍弃：更新策略控制项时不得再写回这些键。
+        self.assertNotIn("[allocation.targets]", text)
+        self.assertNotIn("core_long_term", text)
+        self.assertNotIn("rebalance_band_pct", text)
+        # 集中度阈值仍保留。
+        self.assertIn("max_single_theme_family_pct", text)
 
         definition_path, current_path = update_fund_cap_value(self.agent.root, "TADD", 777.0)
         definition = json.loads(definition_path.read_text(encoding="utf-8"))

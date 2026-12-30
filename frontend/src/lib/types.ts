@@ -1070,3 +1070,252 @@ export type FundDetailPayload = {
   dataContext?: DataContext;
   simulation?: SimulationPayload;
 };
+
+// ===== 量化对照（quant.v1 产物，WP-E）=====
+// 并行同事产物的确切 JSON 样例后续对齐；以下类型保持宽松，未知字段透传。
+
+export type QuantProductStatus = "ok" | "degraded" | "unavailable" | "missing" | "invalid_json" | string;
+
+export interface QuantShadowLegacySide {
+  direction?: string;
+  size_tier?: string;
+  source?: string;
+  score?: number;
+  [key: string]: unknown;
+}
+
+export interface QuantShadowV2Side {
+  direction?: string;
+  size_tier?: string;
+  quant_score?: number;
+  confidence?: string;
+  confidence_score?: number;
+  /** WP-C 定稿：false 表示该基金没有 quant 数据（不是 quant 判断为 none），行应置灰并提示沿用旧规则。 */
+  available?: boolean;
+  reasons?: string[];
+  [key: string]: unknown;
+}
+
+export interface QuantShadowFundEntry {
+  fund_code?: string;
+  fund_name?: string;
+  category?: string;
+  legacy?: QuantShadowLegacySide;
+  quant_v2?: QuantShadowV2Side;
+  agree?: boolean;
+  status?: string;
+  [key: string]: unknown;
+}
+
+export interface QuantShadowR4FundModel {
+  current_weight?: number | null;
+  hrp_weight?: number | null;
+  bl_weight?: number | null;
+  mv_weight?: number | null;
+  implied_direction?: string;
+  [key: string]: unknown;
+}
+
+export interface QuantShadowR4Model {
+  status?: string;
+  method?: string;
+  funds?: Record<string, QuantShadowR4FundModel>;
+  shrinkage?: number;
+  n_returns?: number;
+  band_pct?: number;
+  reason?: string | null;
+  notes?: string[];
+  [key: string]: unknown;
+}
+
+export interface QuantShadowR4Allocation {
+  current_pct?: Record<string, number>;
+  method?: string;
+  /** 静态配置目标已于 2026-10-31 舍弃；历史产物可能仍带 target_pct/gap_pct，读取侧忽略。 */
+  static_targets_retired?: boolean;
+  target_pct?: Record<string, number>;
+  gap_pct?: Record<string, number>;
+  /** HRP/BL/MV 权重模型块 */
+  model?: QuantShadowR4Model;
+  [key: string]: unknown;
+}
+
+export interface QuantShadowR8VolTarget {
+  target_vol?: number;
+  scale?: number;
+  status?: string;
+  note?: string;
+  /** WP-C 定稿：realized_vol / n_used / weights_basis */
+  realized_vol?: number;
+  n_used?: number;
+  weights_basis?: string;
+  [key: string]: unknown;
+}
+
+export interface QuantShadowPayload {
+  status: QuantProductStatus;
+  product?: string;
+  report_date: string | null;
+  requested_date?: string | null;
+  active_mode?: string;
+  // WP-C 真实形状：funds 为按 fund_code 键的对象；兼容早期数组形状
+  funds?: Record<string, QuantShadowFundEntry> | QuantShadowFundEntry[];
+  portfolio?: {
+    r4_allocation?: QuantShadowR4Allocation;
+    r8_vol_target?: QuantShadowR8VolTarget;
+    [key: string]: unknown;
+  };
+  // 兼容早期形状
+  portfolio_weights?: Record<string, Record<string, number>>;
+  vol_target_scale?: { realized_vol?: number; scale?: number };
+  [key: string]: unknown;
+}
+
+export interface QuantSignalGroup {
+  rule_set?: string;
+  direction?: string;
+  confidence_tier?: string;
+  size_tier?: string;
+  category?: string;
+  horizon?: string;
+  n?: number;
+  status?: "ok" | "insufficient" | string;
+  hit_rate?: number;
+  avg_excess_pct?: number;
+  avg_excess?: number;
+  ir?: number;
+  brier?: number;
+  ece?: number;
+  note?: string;
+  insufficient?: boolean;
+  calibration_bins?: Array<{ lo?: number; hi?: number; mean_p?: number; hit_rate?: number; n?: number }>;
+  [key: string]: unknown;
+}
+
+export interface QuantRuleSetSummary {
+  n_scored_signals?: number;
+  n_directional?: number;
+  n_by_horizon?: Record<string, number>;
+  [key: string]: unknown;
+}
+
+export interface QuantLineBlock {
+  note?: string;
+  by_rule_set?: Record<string, QuantRuleSetSummary>;
+  groups?: QuantSignalGroup[];
+  [key: string]: unknown;
+}
+
+export interface QuantSignalStatsPayload {
+  status: QuantProductStatus;
+  report_date: string | null;
+  config?: Record<string, unknown>;
+  bright_line?: QuantLineBlock;
+  dark_line?: QuantLineBlock;
+  // 兼容早期扁平形状（未拆分明/暗线时）
+  rule_sets?: Record<string, { groups?: QuantSignalGroup[] }>;
+  groups?: QuantSignalGroup[];
+  [key: string]: unknown;
+}
+
+export interface QuantLayerMetrics {
+  n?: number;
+  status?: "ok" | "unavailable" | "insufficient" | string;
+  hit_rate?: number;
+  avg_excess_vs_benchmark_pct?: number;
+  avg_excess_no_trade_pct?: number;
+  horizons_with_data?: string[];
+  ic?: Record<string, { ic?: number | null; n?: number }>;
+  brier?: number;
+  ece?: number;
+  note?: string;
+  [key: string]: unknown;
+}
+
+export interface QuantAblationLayer {
+  description?: string;
+  reconstruction?: { method?: string; available?: boolean; note?: string; note_extra?: string };
+  metrics?: QuantLayerMetrics;
+  [key: string]: unknown;
+}
+
+export interface QuantPairwiseTest {
+  n_pairs?: number;
+  paired_diff_test?: { mean_diff?: number; t_stat?: number; p_value?: number; n?: number } | null;
+  [key: string]: unknown;
+}
+
+export interface QuantAblationPayload {
+  status: QuantProductStatus;
+  report_date: string | null;
+  // 真实形状：layers 为 { L0: {...}, L1: {...} } 对象，指标嵌套在 metrics 下
+  layers?: Record<string, QuantAblationLayer>;
+  layers_list?: QuantAblationLayer[];
+  pairwise?: Record<string, QuantPairwiseTest>;
+  t5_verdict?: {
+    verdict?: string;
+    rule?: string;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+export interface QuantLongHorizonTicket {
+  fund_code?: string;
+  fund_name?: string;
+  verdict?: "accumulate" | "hold" | "reduce" | "avoid" | string;
+  quant_score?: number;
+  confidence?: string;
+  uncertainty?: string;
+  notes?: string[];
+  horizon?: string;
+  long_view?: string;
+  evidence?: string[];
+  [key: string]: unknown;
+}
+
+export interface QuantLongHorizonPayload {
+  status: QuantProductStatus;
+  report_date: string | null;
+  horizon?: string;
+  quarter?: string;
+  // WP-C 真实形状：judgments 为按 fund_code 键的对象；兼容早期数组形状
+  judgments?: Record<string, QuantLongHorizonTicket>;
+  tickets?: QuantLongHorizonTicket[];
+  items?: QuantLongHorizonTicket[];
+  [key: string]: unknown;
+}
+
+export interface QuantFundReportBlock {
+  status: QuantProductStatus;
+  report_date?: string | null;
+  data?: Record<string, unknown>;
+  reason?: string;
+}
+
+export interface QuantFundDetailPayload {
+  status: QuantProductStatus;
+  fund_code: string;
+  requested_date?: string | null;
+  reports?: {
+    risk_profile?: QuantFundReportBlock;
+    style_exposure?: QuantFundReportBlock;
+    manager_ability?: QuantFundReportBlock;
+    holdings_pit?: QuantFundReportBlock;
+  };
+  [key: string]: unknown;
+}
+
+export interface QuantStatusProductEntry {
+  latest_date: string | null;
+  status: QuantProductStatus;
+}
+
+export interface QuantStatusPayload {
+  status: QuantProductStatus;
+  decision_rules?: { mode?: string };
+  products?: Record<string, QuantStatusProductEntry>;
+  quant_runtime?: { numpy_available?: boolean; scipy_available?: boolean };
+  checked_at?: string;
+  [key: string]: unknown;
+}

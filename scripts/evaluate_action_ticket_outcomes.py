@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
 import math
 from datetime import timedelta
 from pathlib import Path
@@ -10,17 +8,23 @@ from typing import Any
 
 from artifact_boundary import assert_refactor_write_allowed, relative_posix
 from build_action_ticket_shadow import load_portfolio_state_for_report
+from fund_returns import interval_return
 from common import (
+    fund_nav_history_path,
     actual_trade_path,
     benchmark_history_path,
+    content_sha256,
     dump_json,
     load_benchmark_mappings,
     load_json,
+    load_json_if_exists,
     parse_date_text,
     quote_path,
     resolve_agent_home,
     resolve_date,
     timestamp_now,
+    TradingCalendarUnavailableError,
+    trading_calendar_status,
     trading_days_between,
 )
 from outcome_event_models import SCHEMA_VERSION, OutcomeEvent, OutcomeEventArtifact
@@ -42,17 +46,6 @@ def action_ticket_path(agent_home: Path, report_date: str) -> Path:
 def outcome_event_path(agent_home: Path, base_date: str, horizon: str) -> Path:
     safe_horizon = str(horizon).replace("/", "_").replace("\\", "_").replace(":", "_")
     return agent_home / "db" / "outcome_events" / f"{base_date}__{safe_horizon}.json"
-
-
-def content_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def load_json_if_exists(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        return {}
-    payload = load_json(path)
-    return payload if isinstance(payload, dict) else {}
 
 
 def horizon_days(horizon: str) -> int:
@@ -81,6 +74,14 @@ def evaluation_date_for(base_date: str, horizon: str) -> str:
 
 def evaluation_date_selection(agent_home: Path, base_date: str, horizon: str) -> dict[str, str]:
     target_date = target_date_for(base_date, horizon)
+    calendar = trading_calendar_status(agent_home, target_date)
+    if not calendar.get("ready"):
+        return {
+            "target_date": target_date,
+            "evaluation_date": target_date,
+            "evaluation_date_used": "",
+            "date_match_type": "calendar_unavailable",
+        }
     target_quote = quote_path(agent_home, target_date)
     if target_quote.exists():
         return {
@@ -91,7 +92,16 @@ def evaluation_date_selection(agent_home: Path, base_date: str, horizon: str) ->
         }
 
     search_end = (parse_date_text(target_date) + timedelta(days=14)).isoformat() if parse_date_text(target_date) else target_date
-    for candidate in trading_days_between(agent_home, target_date, search_end):
+    try:
+        candidates = trading_days_between(agent_home, target_date, search_end)
+    except TradingCalendarUnavailableError:
+        return {
+            "target_date": target_date,
+            "evaluation_date": target_date,
+            "evaluation_date_used": "",
+            "date_match_type": "calendar_unavailable",
+        }
+    for candidate in candidates:
         if quote_path(agent_home, candidate).exists():
             return {
                 "target_date": target_date,
@@ -115,6 +125,9 @@ def next_quote_payload_for_code(
     preferred_date: str,
     preferred_payload: dict[str, Any],
 ) -> tuple[str, dict[str, Any], str]:
+    calendar = trading_calendar_status(agent_home, target_date)
+    if not calendar.get("ready"):
+        return preferred_date, preferred_payload, "calendar_unavailable"
     if preferred_payload and quote_by_code(preferred_payload).get(code):
         return preferred_date, preferred_payload, "same_day" if preferred_date == target_date else "next_available_official_nav"
 
@@ -122,7 +135,11 @@ def next_quote_payload_for_code(
     if parsed_target is None:
         return preferred_date, preferred_payload, "missing_after_target"
     search_end = (parsed_target + timedelta(days=14)).isoformat()
-    for candidate in trading_days_between(agent_home, target_date, search_end):
+    try:
+        candidates = trading_days_between(agent_home, target_date, search_end)
+    except TradingCalendarUnavailableError:
+        return preferred_date, preferred_payload, "calendar_unavailable"
+    for candidate in candidates:
         if candidate == preferred_date and preferred_payload:
             continue
         payload = load_json_if_exists(quote_path(agent_home, candidate))
@@ -222,16 +239,7 @@ def history_return_pct(path: Path, start_date: str, end_date: str) -> float | No
     if not path.exists():
         return None
     payload = load_json_if_exists(path)
-    items = {
-        str(item.get("date", "") or ""): item
-        for item in payload.get("items", []) or []
-        if isinstance(item, dict) and item.get("date")
-    }
-    start = safe_float((items.get(start_date) or {}).get("nav"))
-    end = safe_float((items.get(end_date) or {}).get("nav"))
-    if start is None or end is None or start <= 0:
-        return None
-    return round((end / start - 1.0) * 100.0, 4)
+    return interval_return(payload.get("items") or [], start_date, end_date)
 
 
 def benchmark_ref(agent_home: Path, ticket: dict[str, Any], start_date: str, end_date: str) -> tuple[dict[str, Any], Path | None]:
@@ -596,7 +604,8 @@ def evaluate_ticket(
         evaluation_quote_payload,
     )
     if not evaluation_quote_payload:
-        return pending_event(ticket, base_date, evaluation_date, horizon, ticket_index, "missing_evaluation_quote_file"), []
+        reason = "calendar_unavailable" if evaluation_file_match_type == "calendar_unavailable" else "missing_evaluation_quote_file"
+        return pending_event(ticket, base_date, evaluation_date, horizon, ticket_index, reason), []
 
     base_quote = quote_by_code(base_quote_payload).get(code, {})
     evaluation_quote = quote_by_code(evaluation_quote_payload).get(code, {})
@@ -710,7 +719,21 @@ def evaluate_ticket(
             source_refs=source_refs,
         ), extra_sources
 
-    actual_return_pct = round((end_nav / start_nav - 1.0) * 100.0, 4)
+    history_path = fund_nav_history_path(agent_home, code)
+    history = load_json_if_exists(history_path).get("items") or []
+    first, last = start["nav_date"], end["nav_date"]
+    # Keep frozen quote endpoints. History may supply intermediate distributions
+    # only when its endpoints agree with the frozen observations.
+    endpoints = {r.get("date"): r for r in history if isinstance(r, dict) and r.get("date") in (first, last)}
+    matched = (safe_float(endpoints.get(first, {}).get("nav")) == start_nav
+               and safe_float(endpoints.get(last, {}).get("nav")) == end_nav)
+    if matched:
+        source_refs.append({"kind": "fund_nav_history", "path": relative_posix(history_path, agent_home), "record_id": code})
+    else:
+        history = [dict(base_quote, date=first), dict(evaluation_quote, date=last)]
+    actual_return_pct = interval_return(history, first, last)
+    if actual_return_pct is None:
+        return pending_event(ticket, base_date, evaluation_date, horizon, ticket_index, "invalid_nav_interval"), []
     benchmark_return_pct = safe_float(benchmark.get("return_pct"))
     excess_return_pct = round(actual_return_pct - benchmark_return_pct, 4) if benchmark_return_pct is not None else None
     decision_context = decision_context_for(ticket, position)

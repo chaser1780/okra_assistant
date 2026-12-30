@@ -126,10 +126,8 @@ for:
 - portfolio reconciliation;
 - action-ticket outcome scoring.
 
-For the current refactor, the relevant implementation anchors are:
+The live hard-constraint anchor consumed by `scripts/build_hard_constraint_catalog.py` is:
 
-- `docs/refactor_runs/2026-05-agent-memory-refactor/schema_examples/retrieval_pack.example.json`
-- `docs/refactor_runs/2026-05-agent-memory-refactor/phase_checklists/phase_2_layered_retrieval_pack.md`
 - `docs/refactor_runs/2026-05-agent-memory-refactor/hard_constraints_inventory.md`
 
 ## 1. 背景与目标

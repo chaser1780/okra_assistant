@@ -1,0 +1,18 @@
+{
+  "schema_version": "quant.v1",
+  "kind": "manager_ability",
+  "report_date": "2026-10-30",
+  "quarter": "2026Q4",
+  "generated_at": "2026-10-30T23:41:25+08:00",
+  "status": "degraded",
+  "warnings": [
+    "factor_missing:MKT",
+    "factor_missing:SMB",
+    "factor_missing:HML",
+    "factor_missing:MOM",
+    "no_common_dates:110011",
+    "no_common_dates:000001",
+    "no_manager_ability_computed"
+  ],
+  "funds": {}
+}

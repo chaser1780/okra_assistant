@@ -87,25 +87,35 @@ def main() -> None:
             continue
 
         related_news = news_by_code.get(code, [])[:top_news]
+        day_change = quote.get("day_change_pct")
+        month_change = quote.get("month_change_pct")
+        has_market_input = day_change not in (None, "") or month_change not in (None, "")
         performance_score = 50.0
-        performance_score += quote["day_change_pct"] * scoring["day_change_weight"]
-        performance_score += quote["month_change_pct"] * scoring["month_change_weight"]
+        if day_change not in (None, ""):
+            performance_score += float(day_change) * scoring["day_change_weight"]
+        if month_change not in (None, ""):
+            performance_score += float(month_change) * scoring["month_change_weight"]
 
         news_score = sum(item_news_score(item, impact_weights) for item in related_news)
         volatility_penalty = 0.0
         if conservative_mode and fund.get("risk_level") == "high":
             volatility_penalty = scoring["high_volatility_penalty"]
 
-        total_score = round(clamp(performance_score + news_score - volatility_penalty), 1)
-        action = choose_action(total_score)
+        has_research_input = has_market_input or bool(related_news)
+        total_score = round(clamp(performance_score + news_score - volatility_penalty), 1) if has_research_input else None
 
-        reasons = [
-            f"日涨跌 {quote['day_change_pct']}%",
-            f"近一月 {quote['month_change_pct']}%",
-            f"相关新闻 {len(related_news)} 条",
-        ]
+        reasons = []
+        if day_change not in (None, ""):
+            reasons.append(f"日涨跌 {day_change}%")
+        else:
+            reasons.append("日涨跌缺少可用净值")
+        if month_change not in (None, ""):
+            reasons.append(f"近一月 {month_change}%")
+        else:
+            reasons.append("近一月涨跌缺少可用净值")
+        reasons.append(f"相关新闻 {len(related_news)} 条")
         risk_flags: list[str] = []
-        if quote["day_change_pct"] <= scoring["drawdown_alert_pct"]:
+        if day_change not in (None, "") and float(day_change) <= scoring["drawdown_alert_pct"]:
             risk_flags.append("当日跌幅触发预警阈值")
         if any(item_impact(item) == "negative" for item in related_news):
             risk_flags.append("出现负面新闻")
@@ -128,8 +138,10 @@ def main() -> None:
                 "name": fund["name"],
                 "category": fund.get("category", "unknown"),
                 "score": total_score,
-                "action": action,
-                "confidence": round(min(confidence, 0.95), 2),
+                "score_status": "available" if day_change not in (None, "") and month_change not in (None, "") else "partial" if has_research_input else "unavailable",
+                "action": None,
+                "decision_eligible": False,
+                "confidence": round(min(confidence, 0.95), 2) if total_score is not None else 0.0,
                 "reasons": reasons,
                 "risk_flags": risk_flags,
                 "news_count": len(related_news),

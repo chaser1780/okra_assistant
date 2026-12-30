@@ -1,4 +1,38 @@
 {
-  "holidays": [],
-  "makeup_trading_days": []
+  "calendar_version": "2026",
+  "source": "sse+szse",
+  "checked_at": "2026-10-26T11:30:01+08:00",
+  "updated_at": "2026-10-26T11:30:01+08:00",
+  "coverage_start": "2026-01-01",
+  "coverage_end": "2026-12-31",
+  "holidays": [
+    "2026-01-01",
+    "2026-01-02",
+    "2026-02-16",
+    "2026-02-17",
+    "2026-02-18",
+    "2026-02-19",
+    "2026-02-20",
+    "2026-02-23",
+    "2026-04-06",
+    "2026-05-01",
+    "2026-05-04",
+    "2026-05-05",
+    "2026-06-19",
+    "2026-09-25",
+    "2026-10-01",
+    "2026-10-02",
+    "2026-10-05",
+    "2026-10-06",
+    "2026-10-07"
+  ],
+  "makeup_trading_days": [],
+  "sources": {
+    "sse": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20251222_10802507.shtml",
+    "szse": "https://www.szse.cn/disclosure/notice/general/t20251222_618087.html"
+  },
+  "source_indexes": {
+    "sse": "https://www.sse.com.cn/disclosure/dealinstruc/closed/list/",
+    "szse": "https://www.szse.cn/disclosure/notice/general/index.html"
+  }
 }

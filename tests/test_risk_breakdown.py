@@ -40,6 +40,7 @@ class RiskBreakdownTests(unittest.TestCase):
     def test_breakdown_uses_only_observation_fields_and_keeps_historical_percentile_explicit(self):
         for index, score in enumerate((2, 4, 6, 8, 10), start=1):
             self.agent.write_json(f"db/realtime_monitor/2026-05-{index:02d}.json", {"items": [{"fund_code": "F1", "anomaly_score": score}]})
+        self.agent.write_json("db/realtime_monitor/2026-05-20.json", {"items": [{"fund_code": "F1", "anomaly_score": 999}]})
 
         rows, summary = build_risk_breakdowns(
             self.agent.root,

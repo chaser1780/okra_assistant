@@ -1,0 +1,29 @@
+{
+  "schema_version": "quant.v1",
+  "kind": "holdings_pit",
+  "report_date": "2026-10-30",
+  "generated_at": "2026-10-30T23:41:26+08:00",
+  "status": "ok",
+  "warnings": [
+    "no_disclosed_report:000001"
+  ],
+  "funds": {
+    "110011": {
+      "fund_name": "易方达蓝筹",
+      "report_period": "2026Q2",
+      "report_date": "2026-06-30",
+      "report_disclose_date": "2026-08-31",
+      "disclose_date_source": "statutory_estimate",
+      "stock_count": 3,
+      "stock_weight_sum": 21.8,
+      "top10_weight": 21.8,
+      "concentration_hhi": 0.0168,
+      "industry_count": 3,
+      "rbsa_consistency": {
+        "status": "unknown",
+        "dominant_style": null,
+        "note": "style_exposure_fund_missing"
+      }
+    }
+  }
+}

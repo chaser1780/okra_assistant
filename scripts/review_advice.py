@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from fund_returns import interval_return
 import json
 from collections import Counter
 
@@ -126,15 +127,7 @@ def official_period_return(nav_history_items: list[dict], base_date: str, review
     end_date = (end_item or {}).get("date", "")
     if not start_item or not end_item:
         return None, start_date, end_date
-    start_nav = float(start_item.get("nav", 0.0) or 0.0)
-    end_nav = float(end_item.get("nav", 0.0) or 0.0)
-    if start_nav <= 0 or end_nav <= 0:
-        return None, start_date, end_date
-    start_day = parse_date_text(start_date)
-    end_day = parse_date_text(end_date)
-    if start_day is None or end_day is None or end_day < start_day:
-        return None, start_date, end_date
-    return round((end_nav / start_nav - 1.0) * 100.0, 2), start_date, end_date
+    return interval_return(nav_history_items, start_date, end_date, digits=2), start_date, end_date
 
 
 def evaluation_return_pct(horizon: int, actual_day_change_pct: float | None, period_return_pct: float | None) -> tuple[float | None, str]:

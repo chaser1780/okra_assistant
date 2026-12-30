@@ -1,0 +1,11 @@
+{
+  "funds": [
+    {
+      "code": "000000",
+      "name": "示例基金",
+      "category": "example",
+      "risk_level": "unknown"
+    }
+  ],
+  "alerts": {}
+}

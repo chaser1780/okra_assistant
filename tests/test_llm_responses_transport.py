@@ -6,7 +6,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from multiagent_utils import ProviderRequestError, describe_api_failure, is_retryable_provider_status, provider_request_error, responses_endpoint, responses_headers
+from multiagent_utils import ProviderRequestError, consume_sse_response, describe_api_failure, is_retryable_provider_status, provider_request_error, responses_endpoint, responses_headers
+
+
+class FakeSSEResponse:
+    def __init__(self, lines: list[bytes]):
+        self.lines = lines
+        self.consumed = 0
+
+    def iter_lines(self, decode_unicode: bool = False):
+        for line in self.lines:
+            self.consumed += 1
+            yield line
 
 
 class LlmResponsesTransportTests(unittest.TestCase):
@@ -33,6 +44,48 @@ class LlmResponsesTransportTests(unittest.TestCase):
         self.assertEqual(error.status_code, 404)
         self.assertFalse(error.retryable)
         self.assertEqual(error.transport_name, "direct")
+
+    def test_completed_event_stops_reading_stream(self):
+        response = FakeSSEResponse(
+            [
+                b"event: response.completed",
+                b'data: {"response":{"output_text":"done"}}',
+                b"",
+                b"event: heartbeat",
+                b'data: {"ping":true}',
+                b"",
+            ]
+        )
+
+        parsed = consume_sse_response(response)
+
+        self.assertEqual("done", parsed["completed_event"]["response"]["output_text"])
+        self.assertEqual(3, response.consumed)
+
+    def test_done_marker_stops_reading_stream(self):
+        response = FakeSSEResponse([b"data: [DONE]", b"", b"data: ignored", b""])
+
+        parsed = consume_sse_response(response)
+
+        self.assertIsNone(parsed["completed_event"])
+        self.assertEqual(2, response.consumed)
+
+    def test_failed_event_stops_reading_stream(self):
+        response = FakeSSEResponse(
+            [
+                b"event: response.failed",
+                b'data: {"error":{"message":"failed"}}',
+                b"",
+                b"event: heartbeat",
+                b'data: {"ping":true}',
+                b"",
+            ]
+        )
+
+        parsed = consume_sse_response(response)
+
+        self.assertEqual("failed", parsed["failed_event"]["error"]["message"])
+        self.assertEqual(3, response.consumed)
 
 
 if __name__ == "__main__":

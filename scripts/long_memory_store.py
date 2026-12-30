@@ -18,7 +18,6 @@ from common import (
     long_memory_dir,
     long_memory_index_path,
     load_json,
-    load_long_memory_compat_view,
     load_portfolio,
     legacy_review_memory_ledger_path,
     timestamp_now,

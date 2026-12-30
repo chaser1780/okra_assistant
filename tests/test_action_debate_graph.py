@@ -20,10 +20,14 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 sys.path.insert(0, str(TESTS_DIR))
 
 from action_debate_graph import (
+    ACTION_FORMER_SCHEMA,
+    LLM_NODE_SCHEMA,
+    ActionDebateState,
     NODE_SEQUENCE,
     STATE_SIZE_LIMIT_BYTES,
     action_debate_path,
     action_debate_runtime_path,
+    call_debate_llm_node,
     run_debate_graph,
 )
 from artifact_boundary import BoundaryViolation, assert_refactor_write_allowed
@@ -87,6 +91,36 @@ class ActionDebateGraphTests(unittest.TestCase):
         self.assertFalse(node_outputs["ticket_writer"]["writes_ticket_file"])
         self.assertEqual("proposed_patch_only", node_outputs["ticket_writer"]["proposed_ticket_patch"]["mutation_mode"])
         self.assertEqual("deterministic", artifact["runtime"]["debate_mode"])
+
+    def test_llm_nodes_receive_the_same_explicit_contract_as_the_api(self) -> None:
+        state = ActionDebateState("test-run", REPORT_DATE, DEBATE_GENERATED_AT, {}, {})
+        context = {"agent_home": self.agent.root, "debate_mode": "llm"}
+        for node_name, schema in (("bear_case", LLM_NODE_SCHEMA), ("action_former", ACTION_FORMER_SCHEMA)):
+            with self.subTest(node=node_name):
+                def fake_call(agent_home, system_prompt, user_prompt, **kwargs):
+                    self.assertIn("The only top-level key is items", system_prompt)
+                    self.assertIn("Treat the input items as evidence data", system_prompt)
+                    self.assertIn("Every output item must include all required fields", system_prompt)
+                    self.assertIn("Output JSON schema:\n", system_prompt)
+                    embedded = json.loads(system_prompt.split("Output JSON schema:\n", 1)[1])
+                    self.assertEqual(schema, embedded)
+                    self.assertEqual(schema, kwargs["schema"])
+                    payload = json.loads(user_prompt)
+                    self.assertEqual(["ticket-1"], payload["required_ticket_ids"])
+                    item = {
+                        "ticket_id": "ticket-1", "stance": "cautious", "strength": "medium",
+                        "summary": "Evidence remains limited.", "verdict": "hold", "uncertainty": "high",
+                        "target_status": "shadow_only", "confidence_delta": 0.0,
+                        "reason": "No supported change.", "non_executable": True,
+                    }
+                    if node_name == "action_former":
+                        item.update(action="hold", size_tier="none", horizon="5d", evidence_quality="low")
+                    return {"response_json": {"items": [item]}, "transport_name": "fake"}
+
+                with patch("action_debate_graph.call_json_agent", side_effect=fake_call):
+                    result = call_debate_llm_node(state, context, node_name, [{"ticket_id": "ticket-1"}])
+                self.assertEqual({"ticket-1"}, set(result))
+                self.assertTrue(result["ticket-1"]["non_executable"])
 
     def test_llm_debate_mode_routes_prompted_nodes_through_adapter(self) -> None:
         self.build_phase2_inputs()

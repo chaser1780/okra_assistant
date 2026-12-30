@@ -6,7 +6,7 @@ import sys
 from datetime import datetime, time
 from pathlib import Path
 
-from common import load_strategy, nightly_review_report_path, portfolio_report_path, report_path, resolve_agent_home
+from common import load_strategy, nightly_review_report_path, portfolio_report_path, report_path, resolve_agent_home, trading_calendar_status
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 KNOWN_INTRADAY_REPORT_MODES = {
@@ -54,6 +54,11 @@ def main() -> None:
         end_at = parse_clock(schedule["nightly_end"])
         report_file = nightly_review_report_path(agent_home, today)
     allow_catch_up = bool(schedule.get("run_if_missed_on_next_boot", True))
+
+    calendar = trading_calendar_status(agent_home, today)
+    if not calendar.get("ready"):
+        print(f"trading_calendar_not_ready={calendar.get('reason', 'unknown')}")
+        return
 
     if report_file.exists():
         print(f"already_generated={report_file}")

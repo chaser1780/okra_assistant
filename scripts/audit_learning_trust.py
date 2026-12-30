@@ -1,27 +1,18 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 from pathlib import Path
 from typing import Any
 
-from common import dump_json, resolve_agent_home, timestamp_now
+from common import dump_json, resolve_agent_home, sha256_file as _sha256, timestamp_now
 from replay_trust import audit_replay_entry
 
 
 SCHEMA_VERSION = "learning_trust_audit.v1"
 TRUST_STATUSES = {"trusted", "legacy_untrusted", "blocked"}
 DEFAULT_OUTPUT = "db/learning_trust_audits/latest.json"
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _confined_path(agent_home: Path, value: str | Path, *, root: Path | None = None) -> Path:

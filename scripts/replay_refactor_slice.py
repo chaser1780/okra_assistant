@@ -3,10 +3,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import tempfile
 from pathlib import Path
 from typing import Any
 
 from artifact_boundary import BoundaryCheck, assert_refactor_write_allowed, find_forbidden_write_paths, relative_posix
+from common import content_sha256
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -23,10 +25,6 @@ def dump_json(path: Path, payload: dict[str, Any]) -> Path:
     return path
 
 
-def content_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def fixture_dir(slice_id: str, fixture_root: Path | None = None) -> Path:
     root = fixture_root or PROJECT_ROOT / "tests" / "fixtures" / "golden_slices"
     return root / slice_id
@@ -34,6 +32,22 @@ def fixture_dir(slice_id: str, fixture_root: Path | None = None) -> Path:
 
 def default_output_dir(slice_id: str) -> Path:
     return PROJECT_ROOT / "db" / "refactor_shadow_runs" / slice_id
+
+
+def boundary_home_for(output_dir: Path) -> Path:
+    resolved = output_dir.resolve()
+    try:
+        resolved.relative_to(PROJECT_ROOT.resolve())
+        return PROJECT_ROOT
+    except ValueError:
+        temp_root = Path(tempfile.gettempdir()).resolve()
+        try:
+            relative = resolved.relative_to(temp_root)
+        except ValueError as exc:
+            raise ValueError(f"shadow output must be inside the project or system temp directory: {resolved}") from exc
+        if len(relative.parts) < 3 or relative.parts[-3:-1] != ("db", "refactor_shadow_runs"):
+            raise ValueError(f"temporary shadow output must use db/refactor_shadow_runs/: {resolved}")
+        return resolved.parents[2]
 
 
 def load_slice_inputs(slice_id: str, fixture_root: Path | None = None) -> dict[str, Any]:
@@ -451,12 +465,13 @@ def write_artifacts(output_dir: Path, artifacts: dict[str, dict[str, Any]], *, e
     }
     boundary_checks: list[BoundaryCheck] = []
     written_paths: list[Path] = []
+    agent_home = boundary_home_for(output_dir)
     for name, artifact in artifacts.items():
         path = file_map[name]
-        boundary_checks.extend(assert_refactor_write_allowed(path, artifact))
+        boundary_checks.extend(assert_refactor_write_allowed(path, artifact, agent_home))
         dump_json(path, artifact)
         written_paths.append(path)
-    forbidden = find_forbidden_write_paths(written_paths)
+    forbidden = find_forbidden_write_paths(written_paths, agent_home)
     return {
         "written_paths": [relative_posix(path) for path in written_paths],
         "boundary_checks": [check.to_dict() for check in boundary_checks],
@@ -485,7 +500,8 @@ def run_slice(slice_id: str = DEFAULT_SLICE_ID, fixture_root: Path | None = None
             "outcome_event": "outcome_event.json",
         },
     }
-    assert_refactor_write_allowed(output / "run_metadata.json", metadata)
+    agent_home = boundary_home_for(output)
+    assert_refactor_write_allowed(output / "run_metadata.json", metadata, agent_home)
     dump_json(output / "run_metadata.json", metadata)
     return {"output_dir": output, "artifacts": artifacts, "metadata": metadata}
 

@@ -64,6 +64,23 @@ def configured_python_path(agent_home: Path) -> str:
 
 
 def check_basic_layout(agent_home: Path, result: dict, scope: str) -> None:
+    minimum_python = (3, 11)
+    current_python = sys.version_info[:2]
+    if current_python < minimum_python:
+        _add_check(
+            result,
+            "python_version",
+            "error",
+            f"需要 Python {minimum_python[0]}.{minimum_python[1]} 或更高版本，当前为 {sys.version_info.major}.{sys.version_info.minor}.",
+        )
+    else:
+        _add_check(
+            result,
+            "python_version",
+            "ok",
+            f"Python {sys.version_info.major}.{sys.version_info.minor} 满足最低运行要求 3.11。",
+        )
+
     required = [
         agent_home / "config" / "settings.toml",
         agent_home / "config" / "strategy.toml",
@@ -199,7 +216,7 @@ def probe_llm_model(agent_home: Path, config: dict) -> dict:
                 endpoint,
                 headers=responses_headers(api_key, stream=True),
                 json=payload,
-                timeout=(5, 12),
+                timeout=(10, 60),
                 stream=True,
             ) as response:
                 if response.status_code >= 400:

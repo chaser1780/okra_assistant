@@ -1,13 +1,28 @@
-import { Activity, BarChart3, BrainCircuit, ChevronRight, Gauge, Newspaper, PlayCircle, ReceiptText, SearchCheck, Settings, WalletCards, type LucideIcon } from "lucide-react";
+import { Activity, BarChart3, BrainCircuit, ChevronRight, Gauge, Moon, Newspaper, PlayCircle, ReceiptText, ScanLine, SearchCheck, Settings, Sun, WalletCards, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import type { SystemPayload } from "../../lib/types";
+import { freshnessLabel } from "../../lib/display";
 import { getTodayAnalysisRuntime, getTodayAnalysisSystem, runtimeStatusMeta } from "../../lib/todayAnalysis";
 import { Button } from "../ui";
 import { CopilotPanel } from "./CopilotPanel";
 import { TerminalFooter, TerminalRail } from "./TerminalChrome";
 
 export type PageKey = "today" | "portfolio" | "execution" | "research" | "intelligence" | "realtime" | "review" | "shadowReview" | "system" | "fundDetail";
+
+type ThemeMode = "dark" | "light";
+
+function readAppearance() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("okra.appearance") || "{}");
+    return {
+      theme: saved.theme === "light" ? "light" as const : "dark" as const,
+      quiet: saved.quiet === true
+    };
+  } catch {
+    return { theme: "dark" as const, quiet: false };
+  }
+}
 
 type NavItem = { key: PageKey; label: string; icon: LucideIcon };
 type NavGroup = { label: string; items: NavItem[] };
@@ -84,6 +99,9 @@ export function WorkbenchLayout({
       ? runtimeStatusMeta("idle")
       : rawRuntimeMeta;
   const todayRunLabel = `${hasRunToday && runtimeMeta.kind === "success" ? "已运行" : runtimeMeta.label}${todayAnalysis?.runTime ? ` · ${todayAnalysis.runTime}` : ""}`;
+  const freshness = system?.dataFreshness;
+  const freshnessText = freshnessLabel(freshness?.status);
+  const freshnessTime = freshness?.latestRetrievedAt ? ` · ${freshness.latestRetrievedAt.slice(11, 16)}` : "";
   const isHistoricalView = dailyRunTarget && dailyRunTarget !== new Date().toLocaleDateString("sv-SE");
   const sidebarRunLabel = isHistoricalView ? "历史数据" : todayRunLabel;
   const todayRunColor =
@@ -100,10 +118,17 @@ export function WorkbenchLayout({
   const selectedDateQuery = selectedDate ? `?date=${encodeURIComponent(selectedDate)}` : "";
   const contextualCopilot = page === "research" || page === "intelligence" || page === "fundDetail";
   const [copilotOpen, setCopilotOpen] = useState(contextualCopilot);
+  const [appearance, setAppearance] = useState(readAppearance);
 
   useEffect(() => {
     setCopilotOpen(contextualCopilot);
   }, [contextualCopilot]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = appearance.theme;
+    document.documentElement.dataset.quiet = appearance.quiet ? "true" : "false";
+    localStorage.setItem("okra.appearance", JSON.stringify(appearance));
+  }, [appearance]);
 
   return (
     <div className="terminal-grid-shell flex h-full w-full min-w-0 flex-col overflow-hidden xl:flex-row">
@@ -161,7 +186,7 @@ export function WorkbenchLayout({
         </div>
       </aside>
       <main className="w-full min-w-0 flex-1 overflow-auto overflow-x-hidden p-3 xl:p-5">
-        <TerminalRail selectedDate={selectedDate} status={systemRunning ? "RUNNING" : "LOCAL"} freshness={isHistoricalView ? "SNAPSHOT" : "RESEARCH"} />
+        <TerminalRail selectedDate={selectedDate} status={systemRunning ? "RUNNING" : "LOCAL"} freshness={`${isHistoricalView ? "历史" : freshnessText}${freshnessTime}`} />
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/90 pb-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
             <span className="font-bold uppercase tracking-[0.16em] text-slate-500">数据日期</span>
@@ -183,6 +208,26 @@ export function WorkbenchLayout({
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="ghost"
+              className="h-8 w-8 p-0"
+              aria-label={appearance.theme === "dark" ? "切换浅色主题" : "切换深色主题"}
+              aria-pressed={appearance.theme === "light"}
+              title={appearance.theme === "dark" ? "切换浅色主题" : "切换深色主题"}
+              onClick={() => setAppearance((current) => ({ ...current, theme: current.theme === "dark" ? "light" : "dark" }))}
+            >
+              {appearance.theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </Button>
+            <Button
+              variant="ghost"
+              className="h-8 w-8 p-0"
+              aria-label={appearance.quiet ? "关闭安静模式" : "开启安静模式"}
+              aria-pressed={appearance.quiet}
+              title={appearance.quiet ? "关闭安静模式" : "开启安静模式"}
+              onClick={() => setAppearance((current) => ({ ...current, quiet: !current.quiet }))}
+            >
+              <ScanLine className="h-4 w-4" />
+            </Button>
             <label className="flex h-8 cursor-pointer items-center gap-2 rounded-md border border-slate-800 bg-slate-950/70 px-2 text-xs text-slate-400">
               <input type="checkbox" checked={autoRunToday} onChange={(event) => onAutoRunTodayChange(event.target.checked)} />
               自动分析

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
+from stage_runner import run_stage
 import sys
 import uuid
 from contextlib import contextmanager
@@ -16,6 +16,7 @@ from common import (
     committee_advice_path,
     committee_decision_bundle_path,
     daily_workspace_dir,
+    decision_shadow_path,
     dump_json,
     ensure_layout,
     is_runtime_stale,
@@ -23,11 +24,13 @@ from common import (
     refresh_runtime_heartbeat,
     llm_context_path,
     load_json,
+    long_horizon_judgments_path,
     market_close_time,
-    resolve_date,
     shanghai_now,
     timestamp_now,
+    TradingCalendarUnavailableError,
     today_analysis_runtime_path,
+    trading_calendar_status,
     trading_days_between,
     validated_advice_path,
     is_trading_day,
@@ -61,9 +64,9 @@ class OrchestratorPaths:
     lock: Path
 
 
-def _run_script(agent_home: Path, script_name: str, *args: str, allow_fail: bool = False) -> dict:
+def _run_script(agent_home: Path, script_name: str, *args: str, allow_fail: bool = False, run_id=None) -> dict:
     command = [sys.executable, "-B", "-X", "utf8", str(SCRIPT_DIR / script_name), "--agent-home", str(agent_home), *args]
-    completed = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
+    completed = run_stage(command, agent_home, script_name, run_id=run_id)
     payload = {"command": command, "returncode": completed.returncode, "stdout": completed.stdout, "stderr": completed.stderr}
     if completed.returncode != 0 and not allow_fail:
         raise RuntimeError(f"{script_name} failed: {completed.stderr or completed.stdout}")
@@ -434,22 +437,117 @@ def should_apply_configured_dca(report_date: str, started_at: datetime) -> bool:
 def pending_backfill_dates(agent_home: Path, report_date: str, started_at: datetime) -> list[str]:
     if report_date != today_shanghai(started_at):
         return []
-    if not is_trading_day(agent_home, report_date):
+    if not trading_calendar_status(agent_home, report_date).get("ready"):
         return []
     try:
+        if not is_trading_day(agent_home, report_date):
+            return []
         report_day = datetime.strptime(report_date, "%Y-%m-%d").date()
-    except ValueError:
+        window_start = (report_day - timedelta(days=MAX_AUTO_BACKFILL_CALENDAR_DAYS + 1)).isoformat()
+        candidates = [day for day in trading_days_between(agent_home, window_start, report_date) if day < report_date]
+    except (ValueError, TradingCalendarUnavailableError):
         return []
-    window_start = (report_day - timedelta(days=MAX_AUTO_BACKFILL_CALENDAR_DAYS + 1)).isoformat()
-    candidates = [day for day in trading_days_between(agent_home, window_start, report_date) if day < report_date]
+    if any(not trading_calendar_status(agent_home, day).get("ready") for day in candidates):
+        return []
     return [day for day in candidates if _needs_after_close_rerun(agent_home, day)]
 
 
-def _run_memory_cycle(agent_home: Path, report_date: str, *, allow_fail: bool, llm_mock: bool) -> dict:
+def _write_automatic_skip(
+    agent_home: Path,
+    report_date: str,
+    *,
+    trigger: str,
+    started: datetime,
+    reason: str,
+    calendar: dict[str, Any],
+) -> Path:
+    """Persist a normal skipped result so a blocked child is not a failed run."""
+    paths = _paths(agent_home, report_date)
+    paths.workspace.mkdir(parents=True, exist_ok=True)
+    run_id = str(uuid.uuid4())
+    run_meta = {
+        "analysis_run_id": run_id,
+        "task": "today_analysis",
+        "trigger": trigger,
+        "runAt": started.astimezone().isoformat(timespec="seconds"),
+        "started_at_shanghai": started.astimezone().isoformat(timespec="seconds"),
+        "market_close_time": market_close_time().strftime("%H:%M"),
+        "analysis_quality": reason,
+        "memory_eligible": False,
+        "skipped": True,
+        "skip_reason": reason,
+        "trading_calendar": calendar,
+    }
+    decision = {
+        **run_meta,
+        "summary": f"Automatic analysis skipped: {reason}.",
+        "primary_action": {},
+        "market_judgement": {},
+        "committee": {},
+        "prohibited_actions": [],
+        "allowed_with_conditions": [],
+        "decision_state": {
+            "status": "skipped",
+            "decision_mode": "hold_only",
+            "execution_eligible": False,
+            "committee_ready": False,
+        },
+    }
+    analysis = {
+        **run_meta,
+        "portfolio_summary": {},
+        "market_view": {},
+        "cross_fund_observations": [],
+        "committee": {},
+        "memory_digest": {},
+        "memory_cycle": {"status": "skipped", "reason": reason},
+        "validated_available": False,
+        "context_available": False,
+        "decision_state": decision["decision_state"],
+        "execution_eligible": False,
+        "committee_ready": False,
+    }
+    dump_json(paths.meta, run_meta)
+    dump_json(paths.analysis, analysis)
+    dump_json(paths.decision, decision)
+    dump_json(paths.summary, {"analysis": analysis, "decision": decision})
+    paths.brief.write_text(f"# Today Analysis Brief - {report_date}\n\n- status: skipped\n- reason: {reason}\n", encoding="utf-8")
+    _write_runtime(
+        agent_home,
+        report_date,
+        {
+            "status": "skipped",
+            "phase": "skipped",
+            "runId": run_id,
+            "pid": os.getpid(),
+            "reportDate": report_date,
+            "startedAt": run_meta["started_at_shanghai"],
+            "endedAt": timestamp_now(),
+            "heartbeatAt": timestamp_now(),
+            "elapsedSeconds": 0,
+            "currentStep": "",
+            "currentAgent": "",
+            "currentAgentStage": "",
+            "runningAgents": [],
+            "failedAgents": [],
+            "degradedAgents": [],
+            "lastError": "",
+            "resultReady": True,
+            "resultRunId": run_id,
+            "analysisQuality": reason,
+            "memoryEligible": False,
+            "skipReason": reason,
+            "tradingCalendar": calendar,
+        },
+    )
+    return paths.decision
+
+
+def _run_memory_cycle(agent_home: Path, report_date: str, *, allow_fail: bool, llm_mock: bool, run_id=None) -> dict:
     args = ["--date", report_date]
     if llm_mock:
         args.append("--mock")
-    payload = _run_script(agent_home, "run_long_memory_analysis.py", *args, allow_fail=allow_fail)
+    payload = _run_script(agent_home, "run_long_memory_analysis.py", *args, allow_fail=allow_fail, run_id=run_id)
     stdout = str(payload.get("stdout", "") or "").strip()
     if stdout:
         last_line = stdout.splitlines()[-1].strip()
@@ -475,6 +573,36 @@ def run_today_analysis(
 ) -> Path:
     ensure_layout(agent_home)
     started = started_at or shanghai_now()
+    if trigger in {"auto", "backfill", "compat_first_open"}:
+        calendar = trading_calendar_status(agent_home, report_date)
+        if not calendar.get("ready"):
+            return _write_automatic_skip(
+                agent_home,
+                report_date,
+                trigger=trigger,
+                started=started,
+                reason=str(calendar.get("reason") or "trading_calendar_unavailable"),
+                calendar=calendar,
+            )
+        try:
+            if not is_trading_day(agent_home, report_date):
+                return _write_automatic_skip(
+                    agent_home,
+                    report_date,
+                    trigger=trigger,
+                    started=started,
+                    reason="non_trading_day",
+                    calendar=calendar,
+                )
+        except TradingCalendarUnavailableError as exc:
+            return _write_automatic_skip(
+                agent_home,
+                report_date,
+                trigger=trigger,
+                started=started,
+                reason=str(exc.status.get("reason") or "trading_calendar_unavailable"),
+                calendar=exc.status,
+            )
     paths = _paths(agent_home, report_date)
     paths.workspace.mkdir(parents=True, exist_ok=True)
     active_runtime = get_active_runtime(agent_home, report_date)
@@ -557,7 +685,21 @@ def run_today_analysis(
             sync_args.append("--demo")
         if llm_mock or demo:
             sync_args.append("--llm-mock")
-        sync_state = _run_script(agent_home, "run_daily_pipeline.py", *sync_args, allow_fail=demo)
+        sync_state = _run_script(agent_home, "run_daily_pipeline.py", *sync_args, allow_fail=demo, run_id=runtime["runId"])
+        sync_state.update(schema_version="sync_state.v1", run_id=runtime["runId"])
+        # WP-C（契约 §7）：可选 quant shadow 状态挂到 sync_state；产物缺失只记 missing，不阻断 today_analysis。
+        try:
+            shadow_path = decision_shadow_path(agent_home, report_date)
+            horizon_path = long_horizon_judgments_path(agent_home, report_date)
+            shadow = load_json(shadow_path) if shadow_path.exists() else None
+            horizon = load_json(horizon_path) if horizon_path.exists() else None
+            sync_state["quant_shadow"] = {
+                "active_mode": str((shadow or {}).get("active_mode", "") or ""),
+                "shadow_status": str((shadow or {}).get("status", "") or "missing"),
+                "judgments_status": str((horizon or {}).get("status", "") or "missing"),
+            }
+        except Exception:
+            sync_state.setdefault("quant_shadow", {"shadow_status": "unavailable"})
         dump_json(paths.workspace / "sync_state.json", sync_state)
         aggregate_path = agent_home / "db" / "agent_outputs" / report_date / "aggregate.json"
         if aggregate_path.exists():
@@ -592,7 +734,7 @@ def run_today_analysis(
             try:
                 runtime.update({"phase": "long_memory", "currentStep": "run_long_memory_analysis", "elapsedSeconds": _elapsed_seconds(run_meta["started_at_shanghai"])})
                 _write_runtime(agent_home, report_date, runtime)
-                memory_cycle = _run_memory_cycle(agent_home, report_date, allow_fail=demo, llm_mock=llm_mock or demo)
+                memory_cycle = _run_memory_cycle(agent_home, report_date, allow_fail=demo, llm_mock=llm_mock or demo, run_id=runtime["runId"])
             except Exception as exc:
                 memory_cycle = {
                     "report_date": report_date,

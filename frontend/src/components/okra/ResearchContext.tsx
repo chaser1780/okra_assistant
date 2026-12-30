@@ -28,8 +28,8 @@ export function ResearchDataContext({ context, className = "" }: { context?: Dat
       <div className="terminal-context-item">
         <TimerReset className="h-3.5 w-3.5 text-slate-400" />
         <div>
-          <div className="terminal-context-label">市场状态</div>
-          <div className="terminal-context-value">{sessionLabel(context.sessionStatus)}{context.latestRetrievedAt ? ` · ${timeLabel(context.latestRetrievedAt)}` : ""}</div>
+          <div className="terminal-context-label">最近采集</div>
+          <div className="terminal-context-value">{context.latestRetrievedAt ? timeLabel(context.latestRetrievedAt) : sessionLabel(context.sessionStatus)}</div>
         </div>
       </div>
       <div className="terminal-context-item terminal-context-status">

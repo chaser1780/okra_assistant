@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 from artifact_boundary import assert_refactor_write_allowed, relative_posix
-from common import dump_json, load_json, load_strategy, resolve_agent_home, resolve_date, timestamp_now, validated_advice_path
+from common import content_sha256, dump_json, load_json, load_strategy, resolve_agent_home, resolve_date, timestamp_now, validated_advice_path
 from build_action_ticket_shadow import load_portfolio_state_for_report
 from promoted_advice_guardrails import build_validated_payload
 from simulation_policy import strictest_state, state_allows_trade
@@ -93,10 +92,6 @@ def preview_dir(agent_home: Path, report_date: str) -> Path:
 
 def preview_path(agent_home: Path, report_date: str) -> Path:
     return preview_dir(agent_home, report_date) / f"{PREVIEW_SLUG}.json"
-
-
-def content_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def load_json_dict(path: Path, artifact_name: str) -> dict[str, Any]:

@@ -2,6 +2,7 @@ import { AlertTriangle, CheckCircle2, CircleDot, Eye, FileWarning, ShieldCheck }
 import type { ShadowReviewItem, ShadowReviewPagePayload, Tone } from "../../lib/types";
 import { Badge, Card, EmptyState, MetricCard, SectionTitle } from "../../components/ui";
 import { StrategySimulationPanel } from "../../components/okra/StrategySimulationPanel";
+import { QuantComparePanel } from "../../components/okra/QuantComparePanel";
 import { asNumber, compactMoney, signedMoney, text } from "../../lib/format";
 import { actionLabel, fieldLabel, narrativeText, valueLabel } from "../../lib/display";
 
@@ -103,6 +104,8 @@ export function ShadowReviewPage({ shadowReview }: { shadowReview: ShadowReviewP
       </section>
 
       <StrategySimulationPanel selectedDate={shadowReview.selectedDate} />
+
+      <QuantComparePanel selectedDate={shadowReview.selectedDate} />
 
       <ExperimentSnapshotPanel experiments={shadowReview.strategyExperiments ?? []} />
 

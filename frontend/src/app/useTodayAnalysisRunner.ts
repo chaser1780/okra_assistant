@@ -109,7 +109,7 @@ export function useTodayAnalysisRunner({ autoRunToday, todayQuery, refreshAll, s
     setDailyRunning(true);
     try {
       const runDate = selectedDate || todayQuery.data?.selectedDate || localDateString();
-      const result = await runTask("daily", { force: !automatic, date: runDate });
+      const result = await runTask("daily", { force: !automatic, date: runDate, automatic });
       const runId = String(result.runId ?? "");
       setActiveDailyRunId(runId);
       await refreshAll();
@@ -118,6 +118,10 @@ export function useTodayAnalysisRunner({ autoRunToday, todayQuery, refreshAll, s
       } else {
         setDailyRunning(false);
         setActiveDailyRunId("");
+        if (result.skipped) {
+          const reason = String(result.reason ?? "trading_calendar_not_ready");
+          setDailyError(formatDailySkipReason(reason));
+        }
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.code === "already_running") {
@@ -143,6 +147,16 @@ export function useTodayAnalysisRunner({ autoRunToday, todayQuery, refreshAll, s
     dailyRunning,
     triggerDaily
   };
+}
+
+function formatDailySkipReason(reason: string) {
+  if (reason === "non_trading_day" || reason === "calendar_non_trading_day") {
+    return "今天不是交易日，已跳过自动分析。";
+  }
+  if (reason === "trading_calendar_expired") return "交易日历已过期，已阻止自动分析，请先更新日历。";
+  if (reason === "trading_calendar_date_out_of_coverage") return "交易日历未覆盖目标日期，已阻止自动分析。";
+  if (reason === "trading_calendar_unconfigured") return "交易日历尚未配置，已阻止自动分析。";
+  return "交易日历暂不可用，已阻止自动分析，请稍后重试。";
 }
 
 export function localDateString() {

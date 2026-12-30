@@ -91,7 +91,7 @@ def render_bucket_drift(exposure: dict) -> str:
     for item in items:
         lines.append(f"- {item.get('label', item.get('bucket', '未知'))}：{item.get('detail', '暂无')}")
     for suggestion in plan.get("rebalance_suggestions", []) or []:
-        lines.append(f"- 再平衡提示：{suggestion}")
+        lines.append(f"- 集中度提示：{suggestion}")
     return "\n".join(lines)
 
 
@@ -190,7 +190,7 @@ def build_report(agent_home, report_date: str, portfolio: dict, strategy: dict, 
             "## 暂不动作",
             render_hold_section(advice),
             "",
-            "## 组合结构与再平衡",
+            "## 组合结构与集中度",
             render_bucket_drift(exposure),
             "",
             "## 组合风险提醒",

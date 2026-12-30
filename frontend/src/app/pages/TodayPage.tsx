@@ -8,6 +8,7 @@ import { Badge, Button, Card, EmptyState, MetricCard, SectionTitle } from "../..
 import { DrawdownChart, RiskScatterChart, TrendChart } from "../../components/okra/ChartPrimitives";
 import { ChartFrame, TerminalPanel, TerminalState } from "../../components/okra/TerminalChrome";
 import { ResearchDataContext, SimulationTrackRail } from "../../components/okra/ResearchContext";
+import { DecisionRuleModeBadge } from "../../components/okra/DecisionRuleModeBadge";
 import { actionLabel, evidenceQualityLabel, horizonLabel, memoryText, memoryTitle, narrativeText, sizeRatioText, sizeTierLabel, statusLabel, valueLabel } from "../../lib/display";
 import { getTodayAnalysis, getTodayAnalysisSystem, pickAnalysisValue } from "../../lib/todayAnalysis";
 import { routeForPage } from "../routeMeta";
@@ -87,6 +88,16 @@ export function TodayPage({ snapshot }: { snapshot: TodayPagePayload }) {
               <div className="mt-2 text-sm font-semibold text-slate-300">{main?.title ?? "今日判断"}</div>
             </div>
             <Badge tone={main?.tone ?? "accent"}>{toneLabels[main?.tone ?? "accent"] ?? "就绪"}</Badge>
+          </div>
+          <div className="mt-3">
+            <DecisionRuleModeBadge
+              selectedDate={snapshot.selectedDate}
+              fallback={
+                typeof decision.decision_rule_fallback === "string"
+                  ? (decision.decision_rule_fallback as string)
+                  : undefined
+              }
+            />
           </div>
           <div className="mt-5 grid gap-3 border-t border-slate-800/80 pt-4 lg:grid-cols-[minmax(0,1fr)_220px] lg:items-end">
             <p className="max-w-3xl text-sm leading-7 text-slate-400">{narrativeText(main?.body, "暂无需要立刻执行的动作。")}</p>

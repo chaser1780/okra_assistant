@@ -4,12 +4,12 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
-from common import dump_json, load_json, llm_context_path, score_path, timestamp_now
+from common import dump_json, load_json, load_json_if_exists, llm_context_path, score_path, timestamp_now
 from portfolio_exposure import infer_strategy_bucket
 
 
 ACTION_SECTIONS = ("tactical_actions", "dca_actions", "hold_actions")
-NATIVE_SEED_SCHEMA_VERSION = "native_action_seed.v1"
+NATIVE_SEED_SCHEMA_VERSION = "native_action_seed.v2"
 
 
 def native_action_seed_path(agent_home: Path, report_date: str) -> Path:
@@ -21,13 +21,6 @@ def safe_float(value: Any, default: float = 0.0) -> float:
         return float(value)
     except (TypeError, ValueError):
         return default
-
-
-def load_json_if_exists(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        return {}
-    payload = load_json(path)
-    return payload if isinstance(payload, dict) else {}
 
 
 def source_hash(path: Path) -> str:
@@ -50,63 +43,6 @@ def _score_by_code(score_payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
         for item in score_payload.get("funds", []) or []
         if isinstance(item, dict) and (item.get("code") or item.get("fund_code"))
     }
-
-
-def _strategy_thresholds(strategy: dict[str, Any]) -> dict[str, float]:
-    tactical = strategy.get("tactical", {}) or {}
-    return {
-        "add": safe_float(tactical.get("strong_add_score"), 70.0),
-        "reduce": safe_float(tactical.get("trim_score"), 38.0),
-        "switch_out": safe_float(tactical.get("switch_out_score"), 28.0),
-        "min_add": safe_float(tactical.get("min_add_amount"), 100.0),
-        "mid_add": safe_float(tactical.get("mid_add_amount"), 200.0),
-        "max_add": safe_float(tactical.get("max_add_amount"), 300.0),
-        "min_reduce": safe_float(tactical.get("min_reduce_amount"), 100.0),
-        "mid_reduce": safe_float(tactical.get("mid_reduce_amount"), 200.0),
-        "max_reduce": safe_float(tactical.get("max_reduce_amount"), 300.0),
-    }
-
-
-def _score_action(score_item: dict[str, Any], thresholds: dict[str, float]) -> str:
-    action = str(score_item.get("action", "") or "").strip()
-    score = safe_float(score_item.get("score"), 50.0)
-    if action in {"add", "reduce", "switch_out"}:
-        return action
-    if action == "avoid" or score <= thresholds["switch_out"]:
-        return "switch_out"
-    if score >= thresholds["add"]:
-        return "add"
-    if score <= thresholds["reduce"]:
-        return "reduce"
-    return "hold"
-
-
-def _amount_for(action: str, fund: dict[str, Any], score_item: dict[str, Any], thresholds: dict[str, float]) -> float:
-    current_value = safe_float(fund.get("current_value"))
-    cap_value = safe_float(fund.get("cap_value"), 1000.0)
-    score = safe_float(score_item.get("score"), 50.0)
-    if action == "add":
-        room = max(0.0, cap_value - current_value)
-        if room < 100.0:
-            return 0.0
-        base = thresholds["max_add"] if score >= 82.0 else thresholds["mid_add"] if score >= thresholds["add"] else thresholds["min_add"]
-        return min(base, room)
-    if action in {"reduce", "switch_out"}:
-        if current_value < 100.0:
-            return 0.0
-        if action == "switch_out":
-            return min(max(thresholds["mid_reduce"], thresholds["min_reduce"]), current_value)
-        return min(thresholds["mid_reduce"], current_value)
-    return 0.0
-
-
-def _confidence(score_item: dict[str, Any], action: str) -> float:
-    base = safe_float(score_item.get("confidence"), 0.55)
-    score = safe_float(score_item.get("score"), 50.0)
-    distance = min(abs(score - 50.0) / 50.0, 1.0)
-    if action == "hold":
-        return round(max(0.35, min(0.7, base - 0.05)), 4)
-    return round(max(0.45, min(0.92, base + distance * 0.12)), 4)
 
 
 def _thesis(fund: dict[str, Any], score_item: dict[str, Any], action: str) -> str:
@@ -160,6 +96,15 @@ def _seed_action(
     seed_relative_path: str,
 ) -> dict[str, Any]:
     code = str(fund.get("fund_code", fund.get("code", "")) or "")
+    tactical_deferred = str(fund.get("role", "") or "") == "tactical" and action == "hold"
+    score_evidence = {
+        "available": bool(score_item),
+        "score": score_item.get("score") if score_item else None,
+        "legacy_action": score_item.get("action") if score_item else None,
+        "confidence": score_item.get("confidence") if score_item else None,
+        "reasons": list(score_item.get("reasons", []) or [])[:8] if score_item else [],
+        "status": "evidence_only",
+    }
     return {
         "suggestion_id": f"{report_date}:{code}:{action}:native",
         "fund_code": code,
@@ -170,20 +115,24 @@ def _seed_action(
         "model_action": action,
         "requested_amount": amount,
         "priority": priority,
-        "confidence": _confidence(score_item, action),
+        "confidence": 0.5,
         "thesis": _thesis(fund, score_item, action),
         "evidence": _evidence(score_item, context_item),
         "risks": _risks(score_item, context_item),
         "agent_support": ["native_action_seed", "layered_retrieval_pack", "action_debate"],
         "source_signal_ids": [],
         "opposing_signal_ids": [],
-        "policy_rule_hits": ["native_seed_role_policy"] if action in {"scheduled_dca", "hold"} else ["native_seed_score_policy"],
+        "policy_rule_hits": ["native_seed_role_policy"],
         "constraint_hits": [],
         "allocation_impact": f"{infer_strategy_bucket(fund)}:native_seed",
         "cash_impact": f"native_seed_amount={amount:.2f}",
         "change_vs_prev_day": {"changed": action != "hold", "reason_category": "native_seed"},
         "execution_friction": [],
-        "validation_notes": ["Native action seed; official validator remains responsible for executable sizing and portfolio constraints."],
+        "validation_notes": [
+            "Native action seed; official validator remains responsible for executable sizing and portfolio constraints."
+        ] + (["Tactical action deferred; legacy daily score is evidence-only."] if tactical_deferred else []),
+        "tactical_action_status": "deferred_to_promoted_chain" if tactical_deferred else "role_policy",
+        "legacy_score_evidence": score_evidence,
         "execution_status": "pending" if action != "hold" else "not_applicable",
         "executed_amount": 0.0,
         "ticket_status": "shadow_only",
@@ -209,7 +158,6 @@ def build_native_action_seed_payload(
     scores = load_json_if_exists(scores_path)
     context_by_code = _context_by_code(context)
     score_by_code = _score_by_code(scores)
-    thresholds = _strategy_thresholds(strategy)
     seed_relative_path = f"db/action_seed/{report_date}.json"
 
     actions: list[dict[str, Any]] = []
@@ -227,11 +175,11 @@ def build_native_action_seed_payload(
             action = "hold"
             amount = 0.0
         else:
-            action = _score_action(score_item, thresholds)
-            amount = _amount_for(action, fund, score_item, thresholds)
-            if amount <= 0.0:
-                action = "hold"
-                amount = 0.0
+            # The legacy daily score remains available as evidence, but it must
+            # not independently create a tactical action or amount. The
+            # promoted debate chain is responsible for any tactical proposal.
+            action = "hold"
+            amount = 0.0
         actions.append(
             _seed_action(
                 report_date=report_date,
@@ -270,7 +218,9 @@ def build_native_action_seed_payload(
             "seed_count": len(actions),
             "action_count": sum(1 for item in actions if item.get("validated_action") != "hold"),
             "dca_count": sum(1 for item in actions if item.get("validated_action") == "scheduled_dca"),
+            "tactical_deferred_count": sum(1 for item in actions if item.get("tactical_action_status") == "deferred_to_promoted_chain"),
             "native_independent_of_validated_advice": True,
+            "legacy_score_policy": "evidence_only_for_tactical_funds",
         },
         "actions": actions,
     }

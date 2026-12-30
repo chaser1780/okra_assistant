@@ -33,16 +33,12 @@ class PortfolioExposureTests(unittest.TestCase):
         }
         strategy = {
             "allocation": {
-                "rebalance_band_pct": 5.0,
-                "targets": {
-                    "core_long_term": 50.0,
-                    "satellite_mid_term": 20.0,
-                    "tactical_short_term": 10.0,
-                    "cash_defense": 20.0,
-                },
+                "max_single_theme_family_pct": 30.0,
+                "max_high_volatility_theme_pct": 45.0,
             }
         }
         exposure = analyze_portfolio_exposure(portfolio, strategy)
+        plan = exposure["allocation_plan"]
         self.assertEqual(exposure["total_value"], 1200.0)
         self.assertEqual(exposure["largest_style_group"]["name"], "ai")
         self.assertGreaterEqual(exposure["largest_style_group"]["weight_pct"], 60.0)
@@ -50,8 +46,36 @@ class PortfolioExposureTests(unittest.TestCase):
         self.assertTrue(exposure["alerts"])
         self.assertIn("allocation_plan", exposure)
         self.assertIn("by_strategy_bucket", exposure)
-        self.assertTrue(exposure["allocation_plan"]["rebalance_needed"])
-        self.assertIn("satellite_mid_term", exposure["allocation_plan"]["current_pct"])
+        # 静态目标已舍弃：目标与偏离不再出现，分层结构仍完整。
+        self.assertTrue(plan["static_targets_retired"])
+        self.assertFalse(plan["rebalance_needed"])
+        self.assertIn("satellite_mid_term", plan["current_pct"])
+        self.assertIsNone(plan["targets_pct"]["satellite_mid_term"])
+        self.assertIsNone(plan["drift_pct"]["satellite_mid_term"])
+        self.assertNotIn("rebalance_band_pct", plan)
+        # 集中度阈值仍然生效。
+        self.assertEqual(30.0, plan["max_single_theme_family_pct"])
+        self.assertEqual(45.0, plan["max_high_volatility_theme_pct"])
+        self.assertTrue(any("集中度阈值" in item for item in plan["rebalance_suggestions"]))
+
+    def test_retired_targets_in_config_are_ignored_not_applied(self):
+        portfolio = {
+            "funds": [
+                {"fund_code": "A", "role": "tactical", "style_group": "ai", "current_value": 900.0},
+                {"fund_code": "C", "role": "core_dca", "style_group": "sp500_core", "current_value": 100.0},
+            ]
+        }
+        # 旧配置文件里仍写着 targets：不得被当成目标使用。
+        strategy = {
+            "allocation": {
+                "targets": {"tactical_short_term": 10.0, "core_long_term": 50.0},
+                "rebalance_band_pct": 5.0,
+            }
+        }
+        plan = analyze_portfolio_exposure(portfolio, strategy)["allocation_plan"]
+        self.assertTrue(plan["static_targets_retired"])
+        self.assertIsNone(plan["targets_pct"]["tactical_short_term"])
+        self.assertFalse(plan["rebalance_needed"])
 
 
 if __name__ == "__main__":

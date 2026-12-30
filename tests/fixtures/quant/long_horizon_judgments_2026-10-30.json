@@ -1,0 +1,34 @@
+{
+  "schema_version": "quant.v1",
+  "kind": "long_horizon_judgments",
+  "horizon": "quarter",
+  "quarter": "2026Q4",
+  "report_date": "2026-10-30",
+  "generated_at": "2026-10-30T23:41:28+08:00",
+  "status": "ok",
+  "warnings": [],
+  "non_executable": true,
+  "write_scope": "dark_line",
+  "judgments": {
+    "110011": {
+      "fund_name": "易方达蓝筹",
+      "category": "active_equity",
+      "verdict": "hold",
+      "quant_score": 70.0,
+      "confidence": "unavailable",
+      "uncertainty": "high",
+      "concentration_hhi": 0.0168,
+      "notes": []
+    },
+    "000001": {
+      "fund_name": "华夏债券",
+      "category": "bond",
+      "verdict": "hold",
+      "quant_score": 70.0,
+      "confidence": "unavailable",
+      "uncertainty": "high",
+      "concentration_hhi": null,
+      "notes": []
+    }
+  }
+}

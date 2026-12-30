@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import re
@@ -20,7 +19,7 @@ from adaptive_policy_models import (
     AdaptivePolicyStore,
 )
 from artifact_boundary import assert_refactor_write_allowed, relative_posix
-from common import dump_json, load_json, resolve_agent_home, resolve_date, timestamp_now
+from common import content_sha256, dump_json, load_json, load_json_if_exists, resolve_agent_home, resolve_date, timestamp_now
 from evaluate_action_ticket_outcomes import outcome_event_path, relative_learning_signal
 from outcome_event_models import OutcomeEventArtifact
 
@@ -88,17 +87,6 @@ def safe_float(value: Any) -> float | None:
         return parsed if math.isfinite(parsed) else None
     except (TypeError, ValueError):
         return None
-
-
-def load_json_if_exists(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        return {}
-    payload = load_json(path)
-    return payload if isinstance(payload, dict) else {}
-
-
-def content_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def load_ticket_index(agent_home: Path, base_date: str) -> dict[str, dict[str, Any]]:

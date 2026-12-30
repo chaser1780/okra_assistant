@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fieldLabel, valueLabel } from "../../lib/display";
+import { fieldLabel, freshnessLabel, valueLabel } from "../../lib/display";
 import { buildDesktopRuntimeConfig, getDesktopRuntimeConfig } from "../../lib/desktopRuntime";
 import { ragRuntimeSchema } from "../../lib/schemas";
 import { runtimeStatusMeta } from "../../lib/todayAnalysis";
@@ -24,6 +24,8 @@ export function SystemPage({ system, summary }: { system: Record<string, unknown
   const simulation = system.simulation as SimulationPayload | undefined;
   const sourceHealthItems = Array.isArray(sourceHealth.items) ? sourceHealth.items as Array<Record<string, unknown>> : [];
   const [desktopRuntime, setDesktopRuntime] = useState(buildDesktopRuntimeConfig);
+  const dataFreshness = (system.dataFreshness ?? {}) as Record<string, unknown>;
+  const tradingCalendar = (system.tradingCalendar ?? {}) as Record<string, unknown>;
 
   useEffect(() => {
     void getDesktopRuntimeConfig().then(setDesktopRuntime);
@@ -33,10 +35,14 @@ export function SystemPage({ system, summary }: { system: Record<string, unknown
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <Card className="lg:col-span-2 p-4">
         <SectionTitle title="桌面连接状态" />
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <StatusTile label="模式" value={desktopRuntime.mode === "remote" ? "远程" : "本地"} tone={desktopRuntime.mode === "remote" ? "accent" : "success"} />
           <StatusTile label="API 目标" value={desktopRuntime.diagnosticApiBase} tone={desktopRuntime.configured ? "info" : "danger"} />
           <StatusTile label="配置来源" value={runtimeSourceLabel(desktopRuntime.source)} tone={desktopRuntime.configured ? "success" : "warning"} />
+          <StatusTile label="桌面版本" value={desktopRuntime.version} tone="neutral" />
+          <StatusTile label="数据 freshness" value={freshnessLabel(dataFreshness.status)} tone={dataFreshness.status === "latest" ? "success" : "warning"} />
+          <StatusTile label="最近取数" value={String(dataFreshness.latestRetrievedAt ?? "暂无")} tone="info" />
+          <StatusTile label="交易日历" value={calendarStatusLabel(tradingCalendar)} tone={calendarStatusTone(tradingCalendar)} />
         </div>
       </Card>
 
@@ -438,6 +444,22 @@ function runtimeSourceLabel(value: unknown) {
   if (raw === "default") return "本地默认配置";
   if (raw === "tauri-runtime") return "桌面运行时配置";
   return raw || "暂无";
+}
+
+function calendarStatusLabel(calendar: Record<string, unknown>) {
+  if (calendar.ready === true) return calendar.isTradingDay === false ? "今日休市" : "已就绪";
+  const reason = String(calendar.reason ?? "").trim();
+  if (reason === "trading_calendar_expired") return "已过期";
+  if (reason === "trading_calendar_out_of_coverage" || reason === "trading_calendar_date_out_of_coverage") return "未覆盖目标日期";
+  if (reason === "trading_calendar_unconfigured") return "未配置";
+  if (reason) return "不可用";
+  return "未配置";
+}
+
+function calendarStatusTone(calendar: Record<string, unknown>): Tone {
+  if (calendar.ready === true) return "success";
+  if (calendar.reason === "trading_calendar_expired" || calendar.reason === "trading_calendar_out_of_coverage" || calendar.reason === "trading_calendar_date_out_of_coverage") return "warning";
+  return "danger";
 }
 
 function ragIntentLabel(value: unknown) {

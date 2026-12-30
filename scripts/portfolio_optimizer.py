@@ -39,9 +39,8 @@ def _action_direction(action: str) -> str:
     return "hold"
 
 
-def _candidate_score(candidate: dict[str, Any], current_pct: dict[str, float], target_pct: dict[str, float]) -> float:
+def _candidate_score(candidate: dict[str, Any]) -> float:
     action = str(candidate.get("action", "") or "")
-    bucket = str(candidate.get("strategy_bucket", "") or "")
     confidence = float(candidate.get("confidence", 0.0) or 0.0)
     priority = int(candidate.get("priority", 999) or 999)
     support_count = len(candidate.get("agent_support", []) or [])
@@ -50,20 +49,16 @@ def _candidate_score(candidate: dict[str, Any], current_pct: dict[str, float], t
     cost = float(candidate.get("transaction_cost_amount", 0.0) or 0.0)
     amount = float(candidate.get("amount", 0.0) or 0.0)
 
+    # 静态配置目标已于 2026-10-31 舍弃：不再按"当前仓位 vs 目标"给加减分。
     score = confidence * 100.0
     score += max(0.0, 16.0 - priority * 1.5)
     score += support_count * 3.0 + evidence_count * 1.2
     score -= risk_count * 4.0
     score -= cost * 0.08
     score += min(amount / 100.0, 4.0)
-
-    current = float(current_pct.get(bucket, 0.0) or 0.0)
-    target = float(target_pct.get(bucket, 0.0) or 0.0)
-    drift = target - current
-    if action == "add":
-        score += 8.0 if drift > 0 else -6.0
-    elif action in {"reduce", "switch_out"}:
-        score += 8.0 if drift < 0 else 4.0
+    # 方向中性的小额分散惩罚：卖出优先于加仓（在没有目标权重的假设下保持谨慎）。
+    if action in {"reduce", "switch_out"}:
+        score += 2.0
     return round(score, 4)
 
 
@@ -118,37 +113,6 @@ def _combo_metrics(
     }
 
 
-def _allocation_reasons(
-    *,
-    current_pct: dict[str, float],
-    new_pct: dict[str, float],
-    target_pct: dict[str, float],
-    rebalance_band_pct: float,
-) -> list[str]:
-    reasons: list[str] = []
-    keys = sorted(set(current_pct) | set(new_pct) | set(target_pct))
-    for bucket in keys:
-        current = float(current_pct.get(bucket, 0.0) or 0.0)
-        new = float(new_pct.get(bucket, 0.0) or 0.0)
-        target = float(target_pct.get(bucket, 0.0) or 0.0)
-        upper = target + rebalance_band_pct
-        lower = target - rebalance_band_pct
-        # Keep the hard guardrail narrow for the tactical-short-term bucket.
-        if bucket != "tactical_short_term":
-            continue
-        if lower <= current <= upper:
-            if new > upper + 1e-9:
-                reasons.append(f"allocation_band_upper:{bucket}")
-            elif new < lower - 1e-9:
-                reasons.append(f"allocation_band_lower:{bucket}")
-            continue
-        if current > upper + 1e-9 and new > current + 1e-9:
-            reasons.append(f"allocation_worsens_overweight:{bucket}")
-        if current < lower - 1e-9 and new < current - 1e-9:
-            reasons.append(f"allocation_worsens_underweight:{bucket}")
-    return reasons
-
-
 def _concentration_reasons(
     *,
     selected: tuple[dict[str, Any], ...],
@@ -196,15 +160,8 @@ def _concentration_reasons(
 
 def _combo_score(
     selected: tuple[dict[str, Any], ...],
-    *,
-    current_pct: dict[str, float],
-    new_pct: dict[str, float],
-    target_pct: dict[str, float],
 ) -> float:
     score = sum(float(candidate.get("base_objective", 0.0) or 0.0) for candidate in selected)
-    current_drift = sum(abs(float(current_pct.get(bucket, 0.0) or 0.0) - float(target_pct.get(bucket, 0.0) or 0.0)) for bucket in set(current_pct) | set(target_pct))
-    new_drift = sum(abs(float(new_pct.get(bucket, 0.0) or 0.0) - float(target_pct.get(bucket, 0.0) or 0.0)) for bucket in set(new_pct) | set(target_pct))
-    score += (current_drift - new_drift) * 1.4
 
     add_family_counter: Counter[str] = Counter()
     direction_counter: Counter[str] = Counter()
@@ -253,8 +210,6 @@ def optimize_portfolio_actions(
     current_fund_summary: list[dict[str, Any]],
     current_management_company_summary: list[dict[str, Any]],
     current_bucket_pct: dict[str, float],
-    target_bucket_pct: dict[str, float],
-    rebalance_band_pct: float,
     max_single_theme_family_pct: float,
     max_high_volatility_theme_pct: float,
     top3_fund_limit_pct: float,
@@ -269,7 +224,7 @@ def optimize_portfolio_actions(
     normalized_candidates: list[dict[str, Any]] = []
     for candidate in candidates:
         prepared = dict(candidate)
-        prepared["base_objective"] = _candidate_score(prepared, current_bucket_pct, target_bucket_pct)
+        prepared["base_objective"] = _candidate_score(prepared)
         normalized_candidates.append(prepared)
 
     current_bucket_values = _bucket_value_map(strategy_bucket_summary)
@@ -311,14 +266,6 @@ def optimize_portfolio_actions(
             if metrics["sell_proceeds"] > 0 and delayed_sell_proceeds > 0:
                 reasons.append("delayed_sell_proceeds")
             reasons.extend(
-                _allocation_reasons(
-                    current_pct=current_bucket_pct,
-                    new_pct=metrics["bucket_pct"],
-                    target_pct=target_bucket_pct,
-                    rebalance_band_pct=rebalance_band_pct,
-                )
-            )
-            reasons.extend(
                 _concentration_reasons(
                     selected=selected,
                     current_theme_pct=current_theme_pct,
@@ -342,7 +289,7 @@ def optimize_portfolio_actions(
             if reasons:
                 continue
             feasible_count += 1
-            score = _combo_score(selected, current_pct=current_bucket_pct, new_pct=metrics["bucket_pct"], target_pct=target_bucket_pct)
+            score = _combo_score(selected)
             for candidate in selected:
                 info = candidate_diagnostics[candidate["candidate_id"]]
                 current_best = info["best_with"]
@@ -424,8 +371,8 @@ def optimize_portfolio_actions(
             "rejection_reason_counts": dict(sorted(rejection_reason_counter.items())),
             "candidate_diagnostics_count": len(diagnostic_items),
             "notes": [
-                "Search the best feasible action combination under shared cash, gross trade, net buy, and allocation guardrails.",
-                "Reject candidates that worsen an already out-of-band allocation bucket.",
+                "Search the best feasible action combination under shared cash, gross trade, net buy, and concentration guardrails.",
+                "Static allocation targets were retired on 2026-10-31; bucket target bands no longer reject combinations.",
             ],
         },
     }

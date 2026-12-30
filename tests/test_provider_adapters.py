@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -136,6 +137,84 @@ class ProviderAdaptersTests(unittest.TestCase):
             )
 
             self.assertIsNone(payload)
+        finally:
+            agent.cleanup()
+
+    def test_stale_fallback_rejects_snapshot_when_calendar_is_unavailable(self):
+        agent = TempAgentHome()
+        try:
+            target_path = agent.root / "db" / "estimated_nav" / "2026-03-11.json"
+            agent.write_json(
+                "db/estimated_nav/2026-03-10.json",
+                {
+                    "report_date": "2026-03-10",
+                    "provider": "fundgz_1234567",
+                    "items": [{"estimate_date": "2026-03-10", "stale": False}],
+                },
+            )
+            calendar = {
+                "source": "test-fixture",
+                "checked_at": datetime.now(timezone.utc).isoformat(),
+                "coverage_start": "2026-01-01",
+                "coverage_end": "2026-12-31",
+                "holidays": [],
+                "makeup_trading_days": [],
+            }
+            for case, override in (
+                ("unconfigured", {"source": "unconfigured"}),
+                ("expired", {"checked_at": "2000-01-01T00:00:00+00:00"}),
+                ("out_of_coverage", {"coverage_end": "2026-03-09"}),
+            ):
+                with self.subTest(calendar=case):
+                    agent.write_json("config/trading_calendar.json", {**calendar, **override})
+                    payload = stale_fallback_from_recent_snapshot(
+                        target_path,
+                        "2026-03-11",
+                        "stale_snapshot",
+                        "items",
+                        "network",
+                        max_business_day_gap=1,
+                        agent_home=agent.root,
+                    )
+                    self.assertIsNone(payload)
+        finally:
+            agent.cleanup()
+
+    def test_stale_fallback_uses_verified_calendar_to_check_age(self):
+        agent = TempAgentHome()
+        try:
+            target_path = agent.root / "db" / "estimated_nav" / "2026-03-11.json"
+            agent.write_json(
+                "config/trading_calendar.json",
+                {
+                    "source": "test-fixture",
+                    "checked_at": datetime.now(timezone.utc).isoformat(),
+                    "coverage_start": "2026-01-01",
+                    "coverage_end": "2026-12-31",
+                    "holidays": ["2026-03-10"],
+                    "makeup_trading_days": [],
+                },
+            )
+            agent.write_json(
+                "db/estimated_nav/2026-03-09.json",
+                {
+                    "report_date": "2026-03-09",
+                    "provider": "fundgz_1234567",
+                    "items": [{"estimate_date": "2026-03-09", "stale": False}],
+                },
+            )
+            payload = stale_fallback_from_recent_snapshot(
+                target_path,
+                "2026-03-11",
+                "stale_snapshot",
+                "items",
+                "network",
+                max_business_day_gap=1,
+                agent_home=agent.root,
+            )
+            self.assertIsNotNone(payload)
+            self.assertEqual(payload["fallback_source_date"], "2026-03-09")
+            self.assertTrue(payload["items"][0]["stale"])
         finally:
             agent.cleanup()
 

@@ -1,0 +1,32 @@
+name: OKRA offline verification
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  workbench:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - run: python -m pip install --require-hashes -r requirements.txt
+      - run: npm.cmd --prefix frontend ci
+      - run: ./scripts/verify_release.ps1 -Full
+        shell: pwsh
+  deployment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p db raw backups
+          touch db/test.json raw/test.json backups/test.zip config/ui_state.json
+          bash deploy/scripts/bootstrap_ubuntu.sh --with-node > "$RUNNER_TEMP/preview"
+          grep -Fx 'scripts/news/providers/rss.py' "$RUNNER_TEMP/preview"
+          grep -Fx 'app/web_api.py' "$RUNNER_TEMP/preview"
+          grep -Fx 'frontend/src/main.tsx' "$RUNNER_TEMP/preview"
+          if grep -Eq '^(db/|raw/|backups/|config/(portfolio(_definition)?\.json|watchlist\.json|llm\.toml|ui_state\.json)$)' "$RUNNER_TEMP/preview"; then exit 1; fi

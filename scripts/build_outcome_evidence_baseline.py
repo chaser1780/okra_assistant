@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
 from artifact_boundary import BoundaryViolation, assert_refactor_write_allowed, relative_posix
-from common import dump_json, resolve_agent_home, resolve_date, timestamp_now
+from common import content_sha256, dump_json, resolve_agent_home, resolve_date, timestamp_now
 from evaluate_action_ticket_outcomes import outcome_event_path, run_builder as run_outcome_builder
 
 
@@ -31,10 +30,6 @@ def baseline_path(agent_home: Path, baseline_name: str) -> Path:
 
 def markdown_path(agent_home: Path, baseline_name: str) -> Path:
     return baseline_dir(agent_home, baseline_name) / "baseline.md"
-
-
-def content_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def load_json_object(path: Path) -> dict[str, Any]:

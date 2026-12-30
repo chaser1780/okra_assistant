@@ -7,7 +7,7 @@ import tomllib
 from datetime import datetime
 from pathlib import Path
 
-from common import is_trading_day, previous_trading_day, trading_days_between
+from common import SHANGHAI_TZ, TradingCalendarUnavailableError, is_trading_day, previous_trading_day, trading_calendar_status, trading_days_between
 
 
 def _read_json(path: Path, default):
@@ -192,16 +192,6 @@ def should_resume_intraday(home: Path, report_date: str) -> bool:
     return (context_exists or aggregate_exists or advice_exists) and not validated_exists
 
 
-def should_resume_nightly(home: Path, report_date: str) -> bool:
-    valuation_exists = (home / "db" / "portfolio_valuation" / f"{report_date}.json").exists()
-    review_report_exists = (home / "reports" / "daily" / f"{report_date}_review.md").exists()
-    review_batch_exists = any(
-        _read_json(path, {}).get("review_date") == report_date
-        for path in (home / "db" / "review_results").glob("*.json")
-    ) if (home / "db" / "review_results").exists() else False
-    return (valuation_exists or review_batch_exists) and not review_report_exists
-
-
 def _parse_schedule_time(value: str | None, default: str) -> tuple[int, int]:
     text = str(value or default).strip()
     try:
@@ -212,16 +202,27 @@ def _parse_schedule_time(value: str | None, default: str) -> tuple[int, int]:
         return int(hour), int(minute)
 
 
+def _calendar_clock(value: datetime | None) -> datetime:
+    current = value or datetime.now()
+    return current if current.tzinfo else current.replace(tzinfo=SHANGHAI_TZ)
+
+
 def latest_nightly_target_date(home: Path, now: datetime | None = None) -> str:
     strategy = _read_toml(home / "config" / "strategy.toml")
     schedule = strategy.get("schedule", {}) or {}
     current = now or datetime.now()
     today = current.date()
+    calendar_now = current if current.tzinfo else current.replace(tzinfo=SHANGHAI_TZ)
+    if not trading_calendar_status(home, today, now=calendar_now).get("ready"):
+        return ""
     nightly_hour, nightly_minute = _parse_schedule_time(schedule.get("nightly_start"), "21:00")
     nightly_reached = (current.hour, current.minute) >= (nightly_hour, nightly_minute)
-    if is_trading_day(home, today) and nightly_reached:
-        return today.isoformat()
-    return previous_trading_day(home, today)
+    try:
+        if is_trading_day(home, today) and nightly_reached:
+            return today.isoformat()
+        return previous_trading_day(home, today)
+    except TradingCalendarUnavailableError:
+        return ""
 
 
 def pending_nightly_catchup_dates(home: Path, portfolio_as_of_date: str, now: datetime | None = None) -> list[str]:
@@ -234,21 +235,19 @@ def pending_nightly_catchup_dates(home: Path, portfolio_as_of_date: str, now: da
     except Exception:
         return []
     target_text = latest_nightly_target_date(home, now=now)
+    if not target_text:
+        return []
     target_date = datetime.strptime(target_text, "%Y-%m-%d").date()
     if start_date >= target_date:
         return []
-    return trading_days_between(home, start_date, target_date)
+    try:
+        return trading_days_between(home, start_date, target_date)
+    except TradingCalendarUnavailableError:
+        return []
 
 
 def portfolio_alignment_target_date(home: Path, now: datetime | None = None) -> str:
     return latest_nightly_target_date(home, now=now)
-
-
-def portfolio_runtime_as_of_date(home: Path) -> str:
-    current = _read_json(home / "db" / "portfolio_state" / "current.json", {})
-    if not current:
-        current = _read_json(home / "config" / "portfolio.json", {})
-    return str(current.get("as_of_date") or current.get("last_valuation_run_date") or "").strip()
 
 
 def should_align_portfolio_on_boot(home: Path, now: datetime | None = None) -> bool:
@@ -264,6 +263,8 @@ def should_align_portfolio_on_boot(home: Path, now: datetime | None = None) -> b
         return False
 
     target_text = portfolio_alignment_target_date(home, now=now)
+    if not target_text:
+        return False
     try:
         target_date = datetime.strptime(target_text, "%Y-%m-%d").date()
     except Exception:
@@ -286,7 +287,13 @@ def should_autorun_intraday_on_boot(home: Path, report_date: str, now: datetime 
         report_day = datetime.strptime(report_date, "%Y-%m-%d").date()
     except Exception:
         return False
-    if not is_trading_day(home, report_day):
+    calendar_now = _calendar_clock(now)
+    if not trading_calendar_status(home, report_day, now=calendar_now).get("ready"):
+        return False
+    try:
+        if not is_trading_day(home, report_day):
+            return False
+    except TradingCalendarUnavailableError:
         return False
     current = now or datetime.now()
     intraday_hour, intraday_minute = _parse_schedule_time(schedule.get("intraday_start"), "14:00")
@@ -305,7 +312,13 @@ def should_refresh_realtime_on_boot(home: Path, report_date: str, now: datetime 
         report_day = datetime.strptime(report_date, "%Y-%m-%d").date()
     except Exception:
         return False
-    if not is_trading_day(home, report_day):
+    calendar_now = _calendar_clock(now)
+    if not trading_calendar_status(home, report_day, now=calendar_now).get("ready"):
+        return False
+    try:
+        if not is_trading_day(home, report_day):
+            return False
+    except TradingCalendarUnavailableError:
         return False
     current = now or datetime.now()
     intraday_hour, intraday_minute = _parse_schedule_time(schedule.get("intraday_start"), "14:00")

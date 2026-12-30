@@ -1,0 +1,280 @@
+{
+  "schema_version": "quant.v1",
+  "kind": "ablation",
+  "report_date": "2026-03-31",
+  "status": "ok",
+  "generated_at": "2026-10-30T23:14:59+08:00",
+  "warnings": [],
+  "sample_window": {
+    "walk_forward_start": "all_available",
+    "report_date": "2026-03-31"
+  },
+  "layers": {
+    "L0": {
+      "description": "纯量化基线：quant_v2 影子档位（db/decision_shadow）",
+      "reconstruction": {
+        "method": "decision_shadow.quant_v2",
+        "available": true
+      },
+      "metrics": {
+        "n": 24,
+        "status": "ok",
+        "hit_rate": 0.4166666666666667,
+        "avg_excess_vs_benchmark_pct": -0.1975,
+        "avg_excess_no_trade_pct": -0.1975,
+        "n_by_horizon": {
+          "T+1": 0,
+          "T+5": 24
+        },
+        "horizons_with_data": [
+          "T+5"
+        ],
+        "ic": {
+          "T+1": {
+            "ic": null,
+            "n": 0
+          },
+          "T+5": {
+            "ic": 0.3043478260869565,
+            "n": 24
+          }
+        },
+        "brier": 0.35250000000000004,
+        "ece": 0.33333333333333337
+      }
+    },
+    "L1": {
+      "description": "L0 + news/sentiment 情绪特征调制",
+      "reconstruction": {
+        "method": "quant_score + daily_scores.news_breakdown 确定性重放",
+        "note": "replayed_on_dates=['2026-01-15']",
+        "available": true
+      },
+      "metrics": {
+        "n": 24,
+        "status": "ok",
+        "hit_rate": 0.4166666666666667,
+        "avg_excess_vs_benchmark_pct": -0.1975,
+        "avg_excess_no_trade_pct": -0.1975,
+        "n_by_horizon": {
+          "T+1": 0,
+          "T+5": 24
+        },
+        "horizons_with_data": [
+          "T+5"
+        ],
+        "ic": {
+          "T+1": {
+            "ic": null,
+            "n": 0
+          },
+          "T+5": {
+            "ic": 0.2706113258432153,
+            "n": 24
+          }
+        },
+        "brier": 0.35250000000000004,
+        "ece": 0.33333333333333337
+      }
+    },
+    "L2": {
+      "description": "L1 + bull/bear 辩论",
+      "reconstruction": {
+        "method": "在 L1 重放样本上叠加 db/action_debates 裁判方向",
+        "note": "debate_layer_state_unavailable",
+        "available": false,
+        "note_extra": "历史产物未持久化辩论前/后分层状态时该层 unavailable，需前向积累"
+      },
+      "metrics": {
+        "n": 0,
+        "status": "unavailable"
+      }
+    },
+    "L3": {
+      "description": "L2 + referee 裁决与硬护栏收紧（最终正式 ticket）",
+      "reconstruction": {
+        "method": "db/action_tickets 最终影子 ticket",
+        "available": true
+      },
+      "metrics": {
+        "n": 30,
+        "status": "ok",
+        "hit_rate": 0.4666666666666667,
+        "avg_excess_vs_benchmark_pct": -0.17466666666666666,
+        "avg_excess_no_trade_pct": -0.17466666666666666,
+        "n_by_horizon": {
+          "T+1": 0,
+          "T+5": 30
+        },
+        "horizons_with_data": [
+          "T+5"
+        ],
+        "ic": {
+          "T+1": {
+            "ic": null,
+            "n": 0
+          },
+          "T+5": {
+            "ic": 0.06070175021269518,
+            "n": 30
+          }
+        },
+        "brier": 0.31540666666666667,
+        "ece": 0.262
+      }
+    },
+    "L4": {
+      "description": "L3 + R10 结构化记忆先验",
+      "reconstruction": {
+        "method": "unavailable",
+        "note": "先验注入前后差异无法从历史产物分离，需前向积累",
+        "available": false
+      },
+      "metrics": {
+        "n": 0,
+        "status": "unavailable",
+        "note": "需前向积累"
+      }
+    }
+  },
+  "pairwise": {
+    "L3_vs_L1": {
+      "n_pairs": 24,
+      "paired_diff_test": {
+        "mean_diff": 0.0,
+        "t_stat": 0.0,
+        "p_value": 1.0,
+        "n": 24
+      }
+    },
+    "L3_vs_L0": {
+      "n_pairs": 24,
+      "paired_diff_test": {
+        "mean_diff": 0.0,
+        "t_stat": 0.0,
+        "p_value": 1.0,
+        "n": 24
+      }
+    },
+    "L2_vs_L1": {
+      "n_pairs": 0,
+      "paired_diff_test": null
+    }
+  },
+  "t5_verdict": {
+    "rule": "§5.6：L3 相对 L1 的 T+5 超额配对 p<0.05 且均值差>0 → 显著；n 不足 → 样本不足",
+    "l1_t5": {
+      "n": 24,
+      "status": "ok",
+      "hit_rate": 0.4166666666666667,
+      "avg_excess_vs_benchmark_pct": -0.1975,
+      "avg_excess_no_trade_pct": -0.1975,
+      "n_by_horizon": {
+        "T+1": 0,
+        "T+5": 24
+      },
+      "horizons_with_data": [
+        "T+5"
+      ],
+      "ic": {
+        "T+1": {
+          "ic": null,
+          "n": 0
+        },
+        "T+5": {
+          "ic": 0.2706113258432153,
+          "n": 24
+        }
+      },
+      "brier": 0.35250000000000004,
+      "ece": 0.33333333333333337
+    },
+    "l3_t5": {
+      "n": 30,
+      "status": "ok",
+      "hit_rate": 0.4666666666666667,
+      "avg_excess_vs_benchmark_pct": -0.17466666666666666,
+      "avg_excess_no_trade_pct": -0.17466666666666666,
+      "n_by_horizon": {
+        "T+1": 0,
+        "T+5": 30
+      },
+      "horizons_with_data": [
+        "T+5"
+      ],
+      "ic": {
+        "T+1": {
+          "ic": null,
+          "n": 0
+        },
+        "T+5": {
+          "ic": 0.06070175021269518,
+          "n": 30
+        }
+      },
+      "brier": 0.31540666666666667,
+      "ece": 0.262
+    },
+    "pair": {
+      "n_pairs": 24,
+      "paired_diff_test": {
+        "mean_diff": 0.0,
+        "t_stat": 0.0,
+        "p_value": 1.0,
+        "n": 24
+      }
+    },
+    "verdict": "辩论增益不显著（建议优先精简辩论轮次，把预算投向数据层与复盘校准）"
+  },
+  "cost": {
+    "model_runs": {
+      "status": "ok",
+      "llm_calls": 1,
+      "input_tokens": 8200,
+      "output_tokens": 2100,
+      "window": {
+        "start": "all",
+        "end": "2026-03-31"
+      }
+    },
+    "cost_per_bp_excess": {
+      "llm_layer": {
+        "tokens_per_100bp_excess": 58969.465648854966,
+        "calls_per_100bp_excess": 5.73
+      }
+    }
+  },
+  "overfit_guard": {
+    "experiment": "ablation_llm_vs_quant_v1",
+    "ledger": {
+      "status": "recorded",
+      "trials": [
+        {
+          "layer": "L0",
+          "recorded": true
+        },
+        {
+          "layer": "L1",
+          "recorded": true
+        },
+        {
+          "layer": "L2",
+          "recorded": true
+        },
+        {
+          "layer": "L3",
+          "recorded": true
+        },
+        {
+          "layer": "L4",
+          "recorded": true
+        }
+      ],
+      "ledger_path": "db/overfit_ledger/ledger.jsonl"
+    },
+    "dsr_pbo": {
+      "status": "insufficient",
+      "reason": "缺乏分层逐期收益矩阵与尝试变体数，需前向积累"
+    }
+  }
+}

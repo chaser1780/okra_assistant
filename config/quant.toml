@@ -1,0 +1,85 @@
+# OKRA 量化升级配置（WP-C）。
+# 所有键均为新增；缺省时代码内置同值默认，本文件只是可调旋钮。
+# 约束（契约 §1）：本文件只允许通过 build_decision_shadow.py / promoted_advice_guardrails.py
+# 影响档位；mode=legacy 时该文件对正式链路零影响。
+
+[windows]
+# 收益周期与风险画像窗口（交易日）。
+returns_periods = 252
+profiles = [63, 126, 252]
+
+[style_indices]
+# 风格指数清单（与 WP-B fetch_style_indices.py 协调）。
+# 代码内置 DEFAULT_INDICES 与下方一致；如调整，同时通知 WP-B。
+items = [
+  { key = "csi300", name = "沪深300", secid = "1.000300", group = "size" },
+  { key = "csi500", name = "中证500", secid = "1.000905", group = "size" },
+  { key = "csi1000", name = "中证1000", secid = "1.000852", group = "size" },
+  { key = "cnsc_growth", name = "国证大盘成长", secid = "0.399372", group = "style" },
+  { key = "cnsc_value", name = "国证大盘价值", secid = "0.399373", group = "style" },
+  { key = "cnsc_small_growth", name = "国证小盘成长", secid = "0.399376", group = "style" },
+  { key = "cnsc_small_value", name = "国证小盘价值", secid = "0.399377", group = "style" },
+  { key = "bond_treasury", name = "上证国债指数", secid = "1.000012", group = "bond" },
+]
+
+[factor_construction]
+# WP-B fetch_factor_series.py 读取；代码内有同值默认。
+risk_free_annual = 0.018   # 无风险年化常数，MKT 日收益 = rf/252
+mom_lookback = 252         # MOM 回看交易日数
+mom_skip = 21              # MOM 跳过最近交易日数
+
+[factor_model]
+# R3 Fama-French 三因子（fetch_factor_series.py 取数）。
+risk_free_symbol = "cnsc_money"
+lookback = 252
+min_obs = 120
+alpha_min_abs = 0.0
+r2_min = 0.0
+t_stat_min = 1.96
+
+[quant_score]
+# R1 quant_score(0-100) 合成权重。
+base = 50.0
+sharpe_weight = 20.0
+peer_percentile_weight = 15.0
+max_drawdown_penalty = 10.0
+# 分位窗口内同类样本不足时，peer_percentile 退化为 null 且不参与合成。
+min_peer_sample = 3
+
+[decision]
+# quant_v2 方向与档位规则（档位只能是 small/medium/large/none，比例不动）。
+add_score = 65.0
+reduce_score = 40.0
+# 档位由 quant_score 分段决定，再按 R6 置信度封顶。
+large_min = 80.0
+medium_min = 68.0
+small_min = 58.0
+
+[r6_confidence]
+# manager_ability 置信度 -> quant_v2 允许的最高档位（R6 门控）。
+high = "large"
+medium = "medium"
+low = "small"
+unavailable = "none"
+# 样本数 n<min_n 时，即使 high 也封顶 medium（WP-A ability_confidence 规则）。
+min_n = 750
+
+[r4_allocation]
+# BL/HRP/MV 组合层参数（仅用于 quant_v2 对照，legacy 正式建议不读这里）。
+tau = 0.05
+risk_aversion = 2.5
+# BL 权重相对当前权重的差异阈值（pct 点），只用于量化模型的 implied_direction 标记。
+rebalance_band_pct = 5.0
+
+[vol_target]
+# R8：组合年化波动目标与缩放系数上下限。
+target_vol = 0.18
+lookback = 63
+scale_floor = 0.5
+scale_cap = 1.5
+
+[min_samples]
+# 各产物降级门槛（样本不足 -> 该指标 null / status=degraded，不阻断）。
+nav_points = 60
+benchmark_points = 60
+holdings_reports = 1

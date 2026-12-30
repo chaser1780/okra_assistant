@@ -1,14 +1,12 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
 from pathlib import Path
 from typing import Any
 
 from artifact_boundary import assert_refactor_write_allowed, relative_posix
 from build_action_ticket_shadow import action_ticket_path, load_portfolio_state_for_report, run_builder as run_action_ticket_builder, safe_float
-from common import dump_json, load_json, resolve_agent_home, resolve_date, timestamp_now, validated_advice_path
+from common import content_sha256, dump_json, evidence_index_path, llm_context_path, load_json, load_json_if_exists, long_memory_export_path, resolve_agent_home, resolve_date, timestamp_now, validated_advice_path
 from layered_context_models import (
     SCHEMA_VERSION,
     LayeredContextItem,
@@ -24,29 +22,6 @@ from long_memory_store import learning_lineage_is_trusted
 
 def retrieval_pack_path(agent_home: Path, report_date: str) -> Path:
     return agent_home / "db" / "retrieval_packs" / f"{report_date}.json"
-
-
-def llm_context_path(agent_home: Path, report_date: str) -> Path:
-    return agent_home / "db" / "llm_context" / f"{report_date}.json"
-
-
-def evidence_index_path(agent_home: Path, report_date: str) -> Path:
-    return agent_home / "db" / "evidence_index" / f"{report_date}.json"
-
-
-def long_memory_export_path(agent_home: Path) -> Path:
-    return agent_home / "db" / "long_memory" / "exports" / "all_memory.json"
-
-
-def content_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def load_json_if_exists(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        return {}
-    payload = load_json(path)
-    return payload if isinstance(payload, dict) else {}
 
 
 def source_artifacts(agent_home: Path, paths: list[Path]) -> list[dict[str, Any]]:
@@ -361,6 +336,186 @@ def derived_signals_from_context(ticket: dict[str, Any], context: dict[str, Any]
     return signals
 
 
+def quant_derived_signals(
+    agent_home: Path,
+    ticket: dict[str, Any],
+    report_date: str,
+    decision_cutoff: str,
+) -> tuple[list[LayeredContextItem], list[MissingDataItem]]:
+    """R1/R5/R6/R7 量化产物注入 derived_signal（WP-C；契约 §6）。
+
+    - 产物存在且 available_from <= decision_cutoff：生成 source_kind="quant" 的 derived_signal；
+    - 产物缺失 / 单基金条目缺失 / 晚于 decision_cutoff：只记 MissingDataItem，不阻断辩论；
+    - 不 import numpy；产物 schema 不符时降级为 missing。
+    """
+    from common import holdings_pit_path, manager_ability_path, quant_metrics_path, style_exposure_path
+
+    fund_code = str(ticket.get("fund_code", "") or "")
+    signals: list[LayeredContextItem] = []
+    missing: list[MissingDataItem] = []
+    fallback_available = f"{report_date}T23:59:59+08:00"
+
+    def _wrap(artifact_path: Path, kind: str, label: str) -> tuple[dict[str, Any] | None, str]:
+        if not artifact_path.exists():
+            missing.append(
+                MissingDataItem(
+                    f"quant_{kind}",
+                    "missing",
+                    f"Quant product db/{artifact_path.relative_to(agent_home).as_posix()} not found for {report_date}.",
+                    f"{label} quant evidence is unavailable; debate falls back to legacy directional support.",
+                    False,
+                )
+            )
+            return None, ""
+        try:
+            payload = load_json_if_exists(artifact_path)
+        except Exception:
+            payload = None
+        if not isinstance(payload, dict) or str(payload.get("status", "") or "") not in {"ok", "degraded"}:
+            missing.append(
+                MissingDataItem(
+                    f"quant_{kind}",
+                    "missing",
+                    f"Quant product {kind} for {report_date} is unavailable or invalid.",
+                    f"{label} quant evidence is unavailable; debate falls back to legacy directional support.",
+                    False,
+                )
+            )
+            return None, ""
+        return payload, str(payload.get("generated_at", "") or fallback_available)
+
+    # R1：风险画像 + 同类分位 + quant_score
+    metrics, metrics_available = _wrap(quant_metrics_path(agent_home, report_date), "metrics", "R1 risk/peer")
+    if metrics is not None:
+        fund_entry = (metrics.get("funds") or {}).get(fund_code)
+        if not isinstance(fund_entry, dict):
+            missing.append(
+                MissingDataItem(
+                    "quant_metrics_fund",
+                    "missing",
+                    f"quant_metrics has no entry for {fund_code}.",
+                    "R1 risk profile / peer percentile unavailable for this fund.",
+                    False,
+                )
+            )
+        else:
+            available = metrics_available or fallback_available
+            if not is_available_by_cutoff(available, decision_cutoff):
+                missing.append(
+                    MissingDataItem(
+                        "quant_metrics_fund",
+                        "missing",
+                        "quant_metrics generated_at is later than decision_cutoff.",
+                        "R1 evidence excluded by no_future rule.",
+                        False,
+                    )
+                )
+            else:
+                signals.append(
+                    make_item(
+                        item_id=f"signal:quant:metrics:{fund_code}",
+                        layer="derived_signal",
+                        source_kind="quant",
+                        source_path=f"db/quant_metrics/{report_date}.json",
+                        source_record_id=f"quant_metrics:{fund_code}",
+                        as_of_date_value=report_date,
+                        available_from=available,
+                        status="present",
+                        summary=f"quant_score={fund_entry.get('quant_score')}; sharpe={((fund_entry.get('risk_profile') or {}).get('overall') or {}).get('sharpe_ratio')}; peer_pct={fund_entry.get('peer_percentile')}",
+                        domain="risk",
+                        fund_code=fund_code,
+                        value={
+                            "quant_score": fund_entry.get("quant_score"),
+                            "peer_percentile": fund_entry.get("peer_percentile"),
+                            "risk_profile": fund_entry.get("risk_profile"),
+                            "benchmark_key": fund_entry.get("benchmark_key"),
+                        },
+                        metadata={"quant_kind": "R1"},
+                    )
+                )
+
+    # R5：风格暴露
+    style, style_available = _wrap(style_exposure_path(agent_home, report_date), "style_exposure", "R5 style exposure")
+    if style is not None:
+        fund_entry = (style.get("funds") or {}).get(fund_code)
+        if isinstance(fund_entry, dict):
+            available = style_available or fallback_available
+            if is_available_by_cutoff(available, decision_cutoff):
+                signals.append(
+                    make_item(
+                        item_id=f"signal:quant:style:{fund_code}",
+                        layer="derived_signal",
+                        source_kind="quant",
+                        source_path=f"db/style_exposure/{report_date}.json",
+                        source_record_id=f"style_exposure:{fund_code}",
+                        as_of_date_value=report_date,
+                        available_from=available,
+                        status="present",
+                        summary=f"RBSA dominant={fund_entry.get('dominant_style')}; drift={fund_entry.get('style_drift')}",
+                        domain="style",
+                        fund_code=fund_code,
+                        value={"dominant_style": fund_entry.get("dominant_style"), "rbsa": fund_entry.get("rbsa"), "style_drift": fund_entry.get("style_drift")},
+                        metadata={"quant_kind": "R5"},
+                    )
+                )
+
+    # R6：基金经理能力
+    ability, ability_available = _wrap(manager_ability_path(agent_home, report_date), "manager_ability", "R6 manager ability")
+    if ability is not None:
+        fund_entry = (ability.get("funds") or {}).get(fund_code)
+        if isinstance(fund_entry, dict):
+            available = ability_available or fallback_available
+            if is_available_by_cutoff(available, decision_cutoff):
+                signals.append(
+                    make_item(
+                        item_id=f"signal:quant:ability:{fund_code}",
+                        layer="derived_signal",
+                        source_kind="quant",
+                        source_path=f"db/manager_ability/{report_date}.json",
+                        source_record_id=f"manager_ability:{fund_code}",
+                        as_of_date_value=report_date,
+                        available_from=available,
+                        status="present",
+                        summary=f"manager_ability confidence={fund_entry.get('confidence')}; alpha={fund_entry.get('alpha_annualized')}",
+                        domain="manager",
+                        fund_code=fund_code,
+                        value={"confidence": fund_entry.get("confidence"), "alpha_annualized": fund_entry.get("alpha_annualized"), "n": fund_entry.get("n_observations")},
+                        metadata={"quant_kind": "R6"},
+                    )
+                )
+
+    # R7：持仓 PIT
+    holdings, holdings_available = _wrap(holdings_pit_path(agent_home, report_date), "holdings_pit", "R7 holdings PIT")
+    if holdings is not None:
+        fund_entry = (holdings.get("funds") or {}).get(fund_code)
+        if isinstance(fund_entry, dict):
+            available = holdings_available or fallback_available
+            if is_available_by_cutoff(available, decision_cutoff):
+                signals.append(
+                    make_item(
+                        item_id=f"signal:quant:holdings:{fund_code}",
+                        layer="derived_signal",
+                        source_kind="quant",
+                        source_path=f"db/holdings_pit/{report_date}.json",
+                        source_record_id=f"holdings_pit:{fund_code}",
+                        as_of_date_value=str(fund_entry.get("report_disclose_date") or report_date),
+                        available_from=available,
+                        status="present",
+                        summary=f"holdings HHI={fund_entry.get('industry_hhi')}; top10={fund_entry.get('top10_weight')}; style_consistency={fund_entry.get('rbsa_consistency')}",
+                        domain="holdings",
+                        fund_code=fund_code,
+                        value={
+                            "industry_hhi": fund_entry.get("industry_hhi"),
+                            "top10_weight": fund_entry.get("top10_weight"),
+                            "rbsa_consistency": fund_entry.get("rbsa_consistency"),
+                            "disclose_date": fund_entry.get("report_disclose_date"),
+                        },
+                        metadata={"quant_kind": "R7"},
+                    )
+                )
+    return signals, missing
+
+
 def raw_observation_refs(ticket: dict[str, Any], context: dict[str, Any], report_date: str) -> list[LayeredContextItem]:
     fund_code = str(ticket.get("fund_code", "") or "")
     evidence = evidence_lookup(context)
@@ -637,6 +792,7 @@ def build_pack_for_ticket(
         long_text.extend(item for item in rag_items if item.layer == "long_text_evidence")
         anti.extend(item for item in rag_items if item.layer == "anti_pattern")
     missing = missing_data_for_pack(ticket, p_fact, context, report_date) + rag_missing
+    quant_signals, quant_missing = quant_derived_signals(agent_home, ticket, report_date, decision_cutoff)
     pack = RetrievalPack(
         schema_version=SCHEMA_VERSION,
         pack_id=f"pack:{report_date}:{fund_code}:{ticket.get('action_verb')}:001",
@@ -662,7 +818,7 @@ def build_pack_for_ticket(
         source_manifests=root_sources,
         raw_observation_refs=raw_observation_refs(ticket, context, report_date),
         canonical_facts=canonical,
-        derived_signals=derived_signals_from_context(ticket, context, report_date),
+        derived_signals=derived_signals_from_context(ticket, context, report_date) + quant_signals,
         decision_history=decision_history_from_ticket(ticket, report_date),
         outcome_history=[],
         similar_cases=similar,
@@ -670,7 +826,7 @@ def build_pack_for_ticket(
         adaptive_policies=adaptive,
         strategy_skill_candidates=[],
         long_text_evidence=long_text[:8],
-        missing_data=missing,
+        missing_data=missing + quant_missing,
         rag_trace_refs=rag_refs,
         audit={"builder": "scripts/build_layered_retrieval_pack.py", "builder_version": "phase2-shadow"},
     )

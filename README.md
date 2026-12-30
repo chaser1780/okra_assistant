@@ -266,6 +266,62 @@ Operational APIs:
 - `POST /api/long-memory/action`
 - `POST /api/copilot/explain`
 
+## Quantitative Upgrade (WP-A through WP-E)
+
+The finance-core upgrade is integrated behind a single, safe default: **legacy behavior is unchanged; quant runs shadow-first and can be toggled on deliberately.**
+
+### Decision switch
+
+- The only switch point is `scripts/promoted_advice_guardrails.py :: build_validated_payload` (after size tier is formed, before `simulation_policy` converts it to an amount).
+- `config/simulation.toml` gains `[decision_rules] mode = "legacy"` (default). Flip to `"quant_v2"` to enable quant tier harmonization; set `OKRA_QUANT_DISABLE=1` to force legacy regardless of config.
+- Rollback = set `mode` back to `"legacy"`. Quant-v2 is run in parallel as a shadow artifact first; re-evaluation criteria and the 2–3 month observation window are documented in `docs/基金分析升级优化方案.md` §7.2.
+- Quant-v2 fallback rules: shadow missing / not-ok → whole-day `legacy_fallback`; a fund with no quant data (`quant_v2.available=false`) falls back per-fund with the amount untouched; direction conflict → conservative hold/none; quant says none → amount zeroed.
+- Static allocation targets (core 50 / satellite 20 / tactical 10 / cash 20) and the rebalance band were retired on 2026-10-31. Bucket labels, current-bucket structure display, and concentration risk limits (single theme family, high-volatility themes, top-3 funds, single manager) remain. R4's prior weights are current simulated holdings normalized (equal weight fallback).
+- The daily quant fetch segment incrementally refreshes official fund NAV (`db/fund_nav_history/`) and benchmark history (`db/benchmark_history/`); run `python .\scripts\sync_history_store.py --incremental` for a manual append-only refresh.
+
+### New quant CLIs (all take `--agent-home` and `--date`)
+
+```powershell
+python .\scripts\build_quant_metrics.py        # R1 risk-adjusted score
+python .\scripts\style_analysis.py             # R5 RBSA style exposure
+python .\scripts\manager_ability.py           # R6 Carhart alpha/confidence (quarterly, --force)
+python .\scripts\build_holdings_pit.py         # R7 point-in-time holdings
+python .\scripts\build_decision_shadow.py      # legacy vs quant_v2 parallel shadow
+python .\scripts\build_long_horizon_judgments.py  # dark-line quarterly long-horizon verdict
+python .\scripts\build_signal_stats.py        # nightly: cross-sample hit-rate/IC aggregation
+python .\scripts\sync_signal_memory.py        # nightly: structured judgment->result memory
+python .\scripts\build_ablation_report.py     # nightly: offline L0-L4 ablation rebuild
+```
+
+### New db subdirectories
+
+```text
+db/quant_metrics/<date>.json
+db/style_exposure/<date>.json
+db/manager_ability/<date>.json
+db/holdings_pit/<date>.json
+db/decision_shadow/<date>.json
+db/long_horizon_judgments/<date>.json
+db/factor_series/<name>.json
+db/style_index_history/<key>.json
+db/benchmark_history/<key>.json
+db/signal_memory/signal_outcomes.sqlite
+```
+
+### Config
+
+- `config/quant.toml`: `[windows] [style_indices] [factor_construction] [factor_model] [quant_score] [decision] [r6_confidence] [r4_allocation] [vol_target] [min_samples]`.
+- `config/simulation.toml`: appended `[decision_rules] mode = "legacy"`.
+
+### Environment dependencies
+
+Quant modules depend only on `numpy==2.1.3` and `scipy==1.14.1` (no pandas / empyrical / PyPortfolioOpt / akshare); these are pinned in `pyproject.toml`, `requirements.txt`, and `uv.lock`. Data reuse the existing Eastmoney public endpoints already used by the fetch scripts. The official chain degrades gracefully if numpy/scipy are unavailable (covered by an import-isolation test).
+
+### Quant APIs and frontend
+
+- Backend routes: `/api/quant/*` (quant shadow, style exposure, manager ability, holdings PIT, long-horizon judgments) served by `app/web_api.py`.
+- Frontend: `ShadowReviewPage` (legacy vs quant_v2 side-by-side review), the quant block on the FundDetail page, and the quant-mode badge on the Today page.
+
 ## Development and Verification
 
 Build the frontend:

@@ -83,28 +83,18 @@ fi
 
 run install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0750 "$APP_HOME"
 if [[ "$SOURCE_DIR" != "$APP_HOME" ]]; then
+  manifest="$SOURCE_DIR/deploy/scripts/release_files.sh"
+  [[ -f "$manifest" ]] || { echo "missing release manifest" >&2; exit 2; }
   rsync_args=(
-    -a
-    --exclude=.git/
-    --exclude=.venv/
-    --exclude=node_modules/
-    --exclude=frontend/node_modules/
-    --exclude=frontend/src-tauri/target/
-    --exclude=db/
-    --exclude=raw/
-    --exclude=reports/daily/
-    --exclude=logs/
-    --exclude=cache/
-    --exclude=temp/
-    --exclude='config/*key*.txt'
-    --exclude='config/*cookie*.txt'
+    -a --no-links --files-from=-
     "$SOURCE_DIR/"
     "$APP_HOME/"
   )
   if [[ "$DRY_RUN" -eq 1 ]]; then
     print_command rsync "${rsync_args[@]}"
+    bash "$manifest" "$SOURCE_DIR" "$WITH_NODE"
   else
-    rsync "${rsync_args[@]}"
+    bash "$manifest" "$SOURCE_DIR" "$WITH_NODE" | rsync "${rsync_args[@]}"
   fi
 fi
 
@@ -112,7 +102,7 @@ run chown -R "$SERVICE_USER:$SERVICE_USER" "$APP_HOME"
 run chmod 0750 "$APP_HOME"/deploy/scripts/*.sh
 run runuser -u "$SERVICE_USER" -- python3 -m venv "$APP_HOME/.venv"
 run runuser -u "$SERVICE_USER" -- "$APP_HOME/.venv/bin/python" -m pip install --upgrade pip
-run runuser -u "$SERVICE_USER" -- "$APP_HOME/.venv/bin/python" -m pip install -r "$APP_HOME/requirements.txt"
+run runuser -u "$SERVICE_USER" -- "$APP_HOME/.venv/bin/python" -m pip install --require-hashes -r "$APP_HOME/requirements.txt"
 
 if [[ "$WITH_NODE" -eq 1 ]]; then
   run runuser -u "$SERVICE_USER" -- npm --prefix "$APP_HOME/frontend" ci
@@ -135,6 +125,7 @@ cat <<'EOF'
 
 Bootstrap preparation complete.
 Before enabling anything:
+  0. Provision the private portfolio, watchlist and model settings separately.
   1. Replace every placeholder in /etc/okra/okra.env and keep mode 0640 or stricter.
   2. Install/configure cloudflared and optionally Caddy from vendor-supported repositories.
   3. Validate units with systemd-analyze verify and timers with systemd-analyze calendar.

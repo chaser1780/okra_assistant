@@ -1,14 +1,12 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
 from pathlib import Path
 from typing import Any
 
 from action_ticket_models import ActionTicket, ActionTicketArtifact, EvidenceRef, GuardrailResult, SoftPolicyAdjustment
 from artifact_boundary import assert_refactor_write_allowed, relative_posix
-from common import business_day_gap, dump_json, load_json, load_strategy, resolve_agent_home, resolve_date, score_path, timestamp_now, validated_advice_path
+from common import business_day_gap, content_sha256, dump_json, load_json, load_strategy, resolve_agent_home, resolve_date, score_path, timestamp_now, validated_advice_path
 from build_layered_seed import build_native_action_seeds
 
 
@@ -63,7 +61,7 @@ def load_portfolio_state_for_report(
     current_as_of = portfolio_as_of_date(current) if current else ""
     if current and current_as_of == report_date:
         return current_path, current
-    gap = business_day_gap(current_as_of, report_date) if current_as_of else None
+    gap = business_day_gap(current_as_of, report_date, agent_home=agent_home) if current_as_of else None
     if allow_prior_current and current and gap is not None and 0 <= gap <= max_prior_business_days:
         return current_path, current
 
@@ -73,10 +71,6 @@ def load_portfolio_state_for_report(
         f"current.as_of_date={current_as_of or '<missing>'}; "
         "current.json fallback is allowed only when current.as_of_date matches report_date"
     )
-
-
-def content_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def load_json_if_exists(path: Path) -> dict[str, Any]:
@@ -265,7 +259,7 @@ def build_guardrails(validated: dict[str, Any], action: dict[str, Any], committe
         GuardrailResult("gross_trade_budget", "not_checked", "portfolio optimizer budget details remain root-level legacy context"),
         GuardrailResult("net_buy_budget", "not_checked", "portfolio optimizer budget details remain root-level legacy context"),
         GuardrailResult("action_count", "not_checked", "max action count is not persisted per legacy action"),
-        GuardrailResult("allocation_band", "not_checked", str(action.get("allocation_impact", "") or "allocation impact unavailable")),
+        GuardrailResult("bucket_structure", "not_checked", str(action.get("allocation_impact", "") or "allocation impact unavailable")),
         GuardrailResult("concentration_limits", "not_checked", "theme/company/top-3 concentration details are not persisted per legacy action"),
     ]
     for hit in sorted(constraint_hits):

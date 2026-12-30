@@ -13,7 +13,6 @@ from common import (
     resolve_agent_home,
     legacy_review_memory_path,
     legacy_trade_journal_path,
-    actual_trade_dir,
     iter_actual_trade_items,
     timestamp_now,
 )

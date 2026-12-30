@@ -302,7 +302,7 @@ def build_record(
         "opposing_signal_ids": list(model.get("opposing_signal_ids", []) or []),
         "policy_rule_hits": policy_rule_hits,
         "constraint_hits": constraint_hits,
-        "allocation_impact": f"{strategy_bucket}:{allocation_plan.get('current_pct', {}).get(strategy_bucket, 0.0)}->{allocation_plan.get('targets_pct', {}).get(strategy_bucket, 0.0)}",
+        "allocation_impact": f"{strategy_bucket}:{allocation_plan.get('current_pct', {}).get(strategy_bucket, 0.0)}%",
         "cash_impact": cash_note,
         "change_vs_prev_day": change_vs_prev(validated_action, validated_amount, previous),
         "execution_friction": execution_friction,
@@ -352,8 +352,6 @@ def build_validated_payload(
     exposure = analyze_portfolio_exposure(portfolio, strategy)
     allocation_plan = exposure.get("allocation_plan", {})
     current_bucket_pct = allocation_plan.get("current_pct", {})
-    target_bucket_pct = allocation_plan.get("targets_pct", {})
-    rebalance_band_pct = float(allocation_plan.get("rebalance_band_pct", 5.0) or 5.0)
     max_single_theme_family_pct = float(allocation_plan.get("max_single_theme_family_pct", 30.0) or 30.0)
     max_high_volatility_theme_pct = float(allocation_plan.get("max_high_volatility_theme_pct", 45.0) or 45.0)
     total_value = float(exposure.get("total_value", 0.0) or 0.0)
@@ -364,6 +362,28 @@ def build_validated_payload(
         for item in (committee_bundle.get("fund_decisions", []) or [])
         if item.get("fund_code")
     }
+
+    # --- 决策规则并行开关（契约 §5；WP-C）：本函数即官方链路唯一切换点 ---
+    # 位置：action_former 已把 size_tier 写进 decisions，下面才由 simulation_policy 换算金额。
+    # mode=legacy：不读 shadow、不加任何字段，产物与改动前逐字节一致。
+    # mode=quant_v2：用 db/decision_shadow/<date>.json 替换档位；shadow 缺失/异常回退 legacy 并记录。
+    rule_mode = "legacy"
+    rule_shadow: dict | None = None
+    rule_fallback_reason: str | None = None
+    rule_fund_fallbacks: list[str] = []
+    rule_overrides: dict[str, dict] = {}
+    try:
+        from quant_decision_rules import load_decision_mode, load_decision_shadow
+        rule_mode = load_decision_mode(agent_home)
+        if rule_mode == "quant_v2":
+            rule_shadow = load_decision_shadow(agent_home, report_date)
+            if rule_shadow is None:
+                rule_mode = "legacy"
+                rule_fallback_reason = "decision_shadow_missing_or_invalid"
+    except Exception as exc:  # quant 链路异常绝不阻断正式产物
+        rule_mode = "legacy"
+        rule_fallback_reason = f"decision_rules_load_error:{type(exc).__name__}"
+
     gross_trade_limit = float(strategy["portfolio"].get("daily_max_gross_trade_amount", strategy["portfolio"]["daily_max_trade_amount"]))
     net_buy_limit = float(strategy["portfolio"].get("daily_max_net_buy_amount", strategy["portfolio"]["daily_max_trade_amount"]))
 
@@ -477,6 +497,21 @@ def build_validated_payload(
             )
             continue
 
+        # quant_v2 档位替换（保守：方向冲突/quant_none 会把 model 降为 hold/none）。
+        if rule_shadow is not None:
+            from quant_decision_rules import reconcile_model_decision
+            shadow_entry = (rule_shadow.get("funds") or {}).get(fund["fund_code"])
+            quant_block = shadow_entry.get("quant_v2") if isinstance(shadow_entry, dict) else None
+            if shadow_entry is None:
+                rule_fund_fallbacks.append(fund["fund_code"])
+            elif not bool((quant_block or {}).get("available", True)):
+                # quant 无该基金数据 ≠ quant 判 none：严格回退 legacy 档位与金额。
+                rule_fund_fallbacks.append(f"{fund['fund_code']}:quant_unavailable")
+            else:
+                model, override_meta = reconcile_model_decision(model, shadow_entry)
+                if override_meta is not None:
+                    rule_overrides[fund["fund_code"]] = override_meta
+
         candidate = build_candidate(
             fund, model, strategy=strategy, constraint=constraint,
             basis_value=basis_value_for(basis, fund["fund_code"]),
@@ -509,7 +544,7 @@ def build_validated_payload(
         candidate_pairs.append((fund, model, candidate))
 
     # simulation_v2 (virtual_external_flows)：funding_mode 显式跳过 cash/gross/net 固定预算；
-    # math.inf 仅内部参与 optimizer 比较，不写入产物。仍保留可卖额、非负、产品限制与集中度/目标仓位风险解释。
+    # math.inf 仅内部参与 optimizer 比较，不写入产物。仍保留可卖额、非负、产品限制与集中度风险解释。
     import math
     if v2:
         remaining_gross_trade_budget = math.inf
@@ -528,8 +563,6 @@ def build_validated_payload(
         current_fund_summary=exposure.get("fund_summary", []),
         current_management_company_summary=exposure.get("by_management_company", []),
         current_bucket_pct=current_bucket_pct,
-        target_bucket_pct=target_bucket_pct,
-        rebalance_band_pct=rebalance_band_pct,
         max_single_theme_family_pct=max_single_theme_family_pct,
         max_high_volatility_theme_pct=max_high_volatility_theme_pct,
         top3_fund_limit_pct=45.0,
@@ -581,6 +614,9 @@ def build_validated_payload(
             )
             if v2:
                 _stamp_v2(rec, fund, model)
+            if fund["fund_code"] in rule_overrides:
+                rec["decision_rule_mode"] = "quant_v2"
+                rec["decision_rule_override"] = rule_overrides[fund["fund_code"]]
             tactical_actions.append(rec)
             continue
 
@@ -608,6 +644,9 @@ def build_validated_payload(
             hold_rec["requested_size_tier"] = hold_rec["size_tier"]
             hold_rec["size_tier"] = "none"
             hold_rec["size_ratio"] = 0.0
+        if fund["fund_code"] in rule_overrides:
+            hold_rec["decision_rule_mode"] = "quant_v2"
+            hold_rec["decision_rule_override"] = rule_overrides[fund["fund_code"]]
         hold_actions.append(hold_rec)
 
     if v2:
@@ -668,6 +707,19 @@ def build_validated_payload(
         "tactical_actions": tactical_actions,
         "hold_actions": hold_actions,
     }
+    # 决策规则开关产物字段（纯新增；mode=legacy 且无回退时不写任何键，保证逐字节等价）。
+    if rule_mode == "quant_v2":
+        payload["decision_rule_mode"] = "quant_v2"
+        if rule_fund_fallbacks:
+            missing = sorted(set(rule_fund_fallbacks))
+            payload["decision_rule_fallback"] = "shadow_entry_missing:" + ",".join(missing)
+            payload["decision_rule_warnings"] = [
+                f"quant_v2 档位替换跳过 {len(missing)} 只基金：decision_shadow 无对应条目，已回退旧档位。"
+            ]
+    elif rule_fallback_reason:
+        payload["decision_rule_mode"] = "legacy_fallback"
+        payload["decision_rule_fallback"] = rule_fallback_reason
+        payload["decision_rule_warnings"] = ["quant_v2 不可用，已回退旧规则。"]
     return payload
 
 

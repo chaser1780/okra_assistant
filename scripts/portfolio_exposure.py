@@ -11,14 +11,15 @@ STRATEGY_BUCKET_LABELS = {
 }
 
 DEFAULT_STRATEGY_TARGETS = {
-    "core_long_term": 50.0,
-    "satellite_mid_term": 20.0,
-    "tactical_short_term": 10.0,
-    "cash_defense": 20.0,
+    # 静态配置目标（core/satellite/tactical/cash）已于 2026-10-31 按用户决定舍弃。
+    # 保留键仅为兼容历史产物读取；目标值不再使用，分桶只展示当前结构。
+    "core_long_term": None,
+    "satellite_mid_term": None,
+    "tactical_short_term": None,
+    "cash_defense": None,
 }
 
 DEFAULT_ALLOCATION_SETTINGS = {
-    "rebalance_band_pct": 5.0,
     "max_single_theme_family_pct": 30.0,
     "max_high_volatility_theme_pct": 45.0,
 }
@@ -89,17 +90,9 @@ def infer_strategy_bucket(fund: dict) -> str:
     return "satellite_mid_term"
 
 
-def normalize_strategy_targets(strategy: dict | None = None) -> dict[str, float]:
-    allocation = (strategy or {}).get("allocation", {}) or {}
-    targets = allocation.get("targets", {}) or {}
-    resolved = dict(DEFAULT_STRATEGY_TARGETS)
-    for key in resolved:
-        if key in targets:
-            resolved[key] = round(max(0.0, safe_float(targets[key])), 2)
-        legacy_key = f"target_{key}_pct"
-        if legacy_key in allocation:
-            resolved[key] = round(max(0.0, safe_float(allocation[legacy_key])), 2)
-    return resolved
+def normalize_strategy_targets(strategy: dict | None = None) -> dict[str, None]:
+    """静态目标比例已舍弃；返回 None 占位列，仅用于兼容历史产物结构。"""
+    return {key: None for key in DEFAULT_STRATEGY_TARGETS}
 
 
 def normalize_allocation_settings(strategy: dict | None = None) -> dict[str, float]:
@@ -155,52 +148,32 @@ def build_allocation_plan(
     high_vol_theme_weight: float,
     strategy: dict | None = None,
 ) -> dict:
+    """当前组合分桶结构 + 集中度风控提示。
+
+    静态目标比例、目标偏离和再平衡带宽已于 2026-10-31 舍弃；
+    保留 targets_pct/drift_pct 键且值为 None，供旧前端/历史读取兼容。
+    """
     targets_pct = normalize_strategy_targets(strategy)
     settings = normalize_allocation_settings(strategy)
-    rebalance_band_pct = settings["rebalance_band_pct"]
     current_pct = {
         bucket: round((strategy_bucket_values.get(bucket, 0.0) / total_value) * 100, 2) if total_value > 0 else 0.0
         for bucket in STRATEGY_BUCKET_LABELS
     }
-    drift_pct = {bucket: round(current_pct[bucket] - targets_pct[bucket], 2) for bucket in STRATEGY_BUCKET_LABELS}
-    status_by_bucket = {}
     bucket_checklist: list[dict] = []
     for bucket, label in STRATEGY_BUCKET_LABELS.items():
-        drift = drift_pct[bucket]
-        if drift > rebalance_band_pct:
-            status = "overweight"
-            tone = "warning"
-            status_text = "HIGH"
-        elif drift < -rebalance_band_pct:
-            status = "underweight"
-            tone = "info"
-            status_text = "LOW"
-        else:
-            status = "aligned"
-            tone = "success"
-            status_text = "OK"
-        status_by_bucket[bucket] = status
         bucket_checklist.append(
             {
                 "bucket": bucket,
                 "label": label,
-                "detail": f"当前 {current_pct[bucket]:.2f}% / 目标 {targets_pct[bucket]:.2f}% / 偏离 {drift:+.2f}%",
-                "status": status,
-                "status_text": status_text,
-                "tone": tone,
+                "detail": f"当前 {current_pct[bucket]:.2f}%（静态目标已舍弃）",
+                "status": "aligned",
+                "status_text": "NOW",
+                "tone": "neutral",
                 "guidance": _bucket_guidance(bucket),
             }
         )
 
     suggestions: list[str] = []
-    if status_by_bucket["tactical_short_term"] == "overweight":
-        suggestions.append("短期战术仓高于目标带宽，优先减少最弱或重叠最高的主题仓，把卖出资金先留在现金/防守层。")
-    if status_by_bucket["core_long_term"] == "underweight":
-        suggestions.append("长期核心仓低于目标带宽，后续新增资金优先补向长期核心而不是继续扩张主题仓。")
-    if status_by_bucket["cash_defense"] == "underweight":
-        suggestions.append("防守/现金仓偏低，近期减仓回笼资金应优先保留缓冲，而不是立即再投入高波动主题。")
-    if status_by_bucket["satellite_mid_term"] == "overweight":
-        suggestions.append("中期卫星仓偏高，建议合并重叠主题，减少‘多个相近赛道小仓并存’。")
     if largest_theme_family.get("weight_pct", 0) >= settings["max_single_theme_family_pct"]:
         suggestions.append(
             f"单一主题家族 {largest_theme_family.get('name', 'unknown')} 占比 {largest_theme_family.get('weight_pct', 0)}%，已触及集中度阈值，应优先内部收敛。"
@@ -208,20 +181,19 @@ def build_allocation_plan(
     if high_vol_theme_weight >= settings["max_high_volatility_theme_pct"]:
         suggestions.append(f"高波动主题合计占比 {high_vol_theme_weight}%，高于预设阈值，短线新增净暴露应更克制。")
     if not suggestions:
-        suggestions.append("当前配置大体在目标带宽内，先按既定定投和高置信日内动作小步执行。")
+        suggestions.append("当前分桶结构未触及集中度阈值，按既定定投和高置信日内动作小步执行。")
 
-    rebalance_needed = any(status != "aligned" for status in status_by_bucket.values()) or len(suggestions) > 1
     return {
         "targets_pct": targets_pct,
         "current_pct": current_pct,
-        "drift_pct": drift_pct,
-        "rebalance_band_pct": rebalance_band_pct,
+        "drift_pct": {bucket: None for bucket in STRATEGY_BUCKET_LABELS},
         "max_single_theme_family_pct": settings["max_single_theme_family_pct"],
         "max_high_volatility_theme_pct": settings["max_high_volatility_theme_pct"],
-        "status_by_bucket": status_by_bucket,
+        "status_by_bucket": {bucket: "aligned" for bucket in STRATEGY_BUCKET_LABELS},
         "bucket_checklist": bucket_checklist,
-        "rebalance_needed": rebalance_needed,
+        "rebalance_needed": False,
         "rebalance_suggestions": suggestions,
+        "static_targets_retired": True,
     }
 
 

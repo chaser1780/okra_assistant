@@ -9,11 +9,66 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from cleanup_retention import apply_retention_plan, build_retention_plan, load_plan_snapshot, render_markdown_report, write_plan_snapshot
+from cleanup_retention import apply_daily_log_archive_plan, apply_retention_plan, build_retention_plan, load_plan_snapshot, render_markdown_report, run_daily_maintenance, write_plan_snapshot
 from helpers import TempAgentHome
 
 
 class CleanupRetentionTests(unittest.TestCase):
+    def test_daily_maintenance_archives_only_old_ordinary_desktop_logs(self):
+        agent = TempAgentHome()
+        try:
+            agent.write_text(
+                "config/retention.toml",
+                """[retention]\narchive_root = \"backups/retention\"\nprotected_paths = []\n\n[[retention.rules]]\nname = \"logs_normal\"\npath = \"logs\"\nselector = \"mtime_files\"\npattern = \"*\"\nretention_days = 30\naction = \"delete\"\nexclude_keywords = [\"error\", \"provider\"]\n""",
+            )
+            ordinary = agent.write_text("logs/desktop/desktop_old.log", "ordinary")
+            error = agent.write_text("logs/desktop/web_api_old.err.log", "provider error")
+            provider = agent.write_text("logs/desktop/provider_old.log", "provider")
+            task_log = agent.write_text("logs/tasks/nightly_old.log", "task")
+            cache = agent.write_text("cache/old.pyc", "cache")
+            for path in (ordinary, error, provider, task_log, cache):
+                os.utime(path, (datetime(2026, 1, 1).timestamp(), datetime(2026, 1, 1).timestamp()))
+
+            result = run_daily_maintenance(agent.root, as_of=date(2026, 5, 15))
+
+            self.assertEqual("ok", result["status"])
+            self.assertEqual(["logs/desktop/desktop_old.log"], result["auto_archive"]["applied_paths"])
+            self.assertFalse(ordinary.exists())
+            self.assertTrue(error.exists())
+            self.assertTrue(provider.exists())
+            self.assertTrue(task_log.exists())
+            self.assertTrue(cache.exists())
+            self.assertTrue((agent.root / "reports/maintenance/retention_2026-05-15.md").exists())
+            self.assertTrue((agent.root / "reports/maintenance/retention_2026-05-15.plan.json").exists())
+            self.assertEqual("already_completed", run_daily_maintenance(agent.root, as_of=date(2026, 5, 15))["status"])
+        finally:
+            agent.cleanup()
+
+    def test_daily_log_archive_rejects_paths_outside_desktop_log_allowlist(self):
+        agent = TempAgentHome()
+        try:
+            plan = build_retention_plan(
+                agent.root,
+                {"archive_root": "backups/retention", "protected_paths": [], "rules": []},
+                as_of=date(2026, 5, 15),
+                dry_run=False,
+            )
+            from cleanup_retention import RetentionItem, RetentionPlan
+
+            out_of_scope = RetentionPlan(
+                plan.agent_home,
+                plan.as_of,
+                False,
+                [RetentionItem("logs_normal", "archive", "logs/tasks/old.log", "backups/retention/log.zip", 1, "test")],
+                [],
+                [],
+            )
+
+            with self.assertRaisesRegex(RuntimeError, "out-of-scope"):
+                apply_daily_log_archive_plan(agent.root, out_of_scope)
+        finally:
+            agent.cleanup()
+
     def test_raw_news_archives_only_when_context_exists(self):
         agent = TempAgentHome()
         try:

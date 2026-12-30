@@ -1,0 +1,17 @@
+{
+  "schema_version": "quant.v1",
+  "kind": "style_exposure",
+  "report_date": "2026-10-30",
+  "generated_at": "2026-10-30T23:41:23+08:00",
+  "status": "degraded",
+  "warnings": [
+    "style_index_missing:csi300",
+    "style_index_missing:csi1000",
+    "style_index_missing:cnsc_growth",
+    "style_index_missing:cnsc_value",
+    "insufficient_common_obs:110011:0",
+    "insufficient_common_obs:000001:0",
+    "no_style_exposure_computed"
+  ],
+  "funds": {}
+}

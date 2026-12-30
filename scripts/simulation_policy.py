@@ -167,7 +167,7 @@ def sized_amount(basis_position_value: float, tier: str, *, size_ratios: dict[st
     - 不按 strategy max_add/max_reduce 每笔固定额截断；
     - 不按静态 cap_value 把档位恒截成旧额；
     - 不受 cash floor / gross / net 固定预算约束。
-    仍保留的硬约束在下游：可卖额/非负、基金产品限制、集中度/目标仓位风险解释。
+    仍保留的硬约束在下游：可卖额/非负、基金产品限制、集中度风险解释。
     """
     ratios = size_ratios or DEFAULT_SIZE_RATIOS
     ratio = float(ratios.get(tier, 0.0))

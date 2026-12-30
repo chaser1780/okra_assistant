@@ -34,7 +34,7 @@ class PipelineLogicTests(unittest.TestCase):
         agent = TempAgentHome()
         try:
             completed = __import__("subprocess").CompletedProcess(["python"], 1, stdout="partial output", stderr="root cause")
-            with patch("run_daily_pipeline.subprocess.run", return_value=completed):
+            with patch("run_daily_pipeline.run_stage", return_value=completed):
                 with self.assertRaisesRegex(RuntimeError, "root cause"):
                     run_step("failing_step.py", agent.root, "2026-07-18", False)
 

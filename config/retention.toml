@@ -73,7 +73,7 @@ selector = "mtime_files"
 pattern = "*"
 retention_days = 90
 action = "delete"
-include_keywords = ["error", "failed", "failure", "exception", "traceback", "llm", "provider", "502", "preflight"]
+include_keywords = ["err", "error", "failed", "failure", "exception", "traceback", "llm", "provider", "502", "preflight"]
 
 [[retention.rules]]
 name = "logs_normal"
@@ -84,7 +84,7 @@ selector = "mtime_files"
 pattern = "*"
 retention_days = 30
 action = "delete"
-exclude_keywords = ["error", "failed", "failure", "exception", "traceback", "llm", "provider", "502", "preflight"]
+exclude_keywords = ["err", "error", "failed", "failure", "exception", "traceback", "llm", "provider", "502", "preflight"]
 
 [[retention.rules]]
 name = "cache"

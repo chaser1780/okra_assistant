@@ -53,6 +53,7 @@ from decision_support import build_agent_stage_snapshot, summarize_fund_agent_si
 from today_orchestrator import AlreadyRunningError
 from web_api_services import ExecutionController, PageService, TaskController
 from web_api_format import to_jsonable as _to_jsonable
+from quant_api_service import QuantApiService
 from shadow_review_service import ShadowReviewService
 from workbench_state import WorkbenchStateService
 from update_trading_calendar import maybe_update_calendar
@@ -292,6 +293,7 @@ class OkraWebApi:
         self.execution_controller = ExecutionController(home)
         self.page_service = PageService(home, self.state_service)
         self.shadow_review_service = ShadowReviewService(home)
+        self.quant_service = QuantApiService(home)
 
     def start_bootstrap_alignment(self) -> None:
         try:
@@ -391,6 +393,25 @@ class OkraWebApi:
 
     def shadow_review_page(self, selected: str | None = None) -> dict:
         return coerce_model(ShadowReviewPageDto, self.shadow_review_service.build(selected))
+
+    # -- 量化对照只读产物（契约 §8）。产物缺失时返回 200 + status:"missing"。
+    def quant_shadow(self, selected: str | None = None) -> dict:
+        return self.quant_service.shadow(selected)
+
+    def quant_signal_stats(self, selected: str | None = None) -> dict:
+        return self.quant_service.signal_stats(selected)
+
+    def quant_ablation(self, selected: str | None = None) -> dict:
+        return self.quant_service.ablation(selected)
+
+    def quant_long_horizon(self, selected: str | None = None) -> dict:
+        return self.quant_service.long_horizon(selected)
+
+    def quant_fund_detail(self, fund_code: str, selected: str | None = None) -> dict:
+        return self.quant_service.fund_detail(fund_code, selected)
+
+    def quant_status(self) -> dict:
+        return self.quant_service.status()
 
     def system_page(self, selected: str | None = None) -> dict:
         snapshot = self.state_service.load_snapshot(selected)
@@ -1063,6 +1084,26 @@ class ContractRequestHandler(RequestHandler):
             elif endpoint_path == "/api/shadow-review":
                 selected = self._selected_date_from_query(query)
                 self._send_envelope(self.api.shadow_review_page(selected), page="shadow-review", selected_date=selected)
+            elif endpoint_path == "/api/quant/shadow":
+                selected = self._selected_date_from_query(query)
+                self._send_envelope(self.api.quant_shadow(selected), page="quant-shadow", selected_date=selected)
+            elif endpoint_path == "/api/quant/signal-stats":
+                selected = self._selected_date_from_query(query)
+                self._send_envelope(self.api.quant_signal_stats(selected), page="quant-signal-stats", selected_date=selected)
+            elif endpoint_path == "/api/quant/ablation":
+                selected = self._selected_date_from_query(query)
+                self._send_envelope(self.api.quant_ablation(selected), page="quant-ablation", selected_date=selected)
+            elif endpoint_path == "/api/quant/long-horizon":
+                selected = self._selected_date_from_query(query)
+                self._send_envelope(self.api.quant_long_horizon(selected), page="quant-long-horizon", selected_date=selected)
+            elif endpoint_path == "/api/quant/status":
+                self._send_envelope(self.api.quant_status(), page="quant-status")
+            elif endpoint_path.startswith("/api/quant/fund/"):
+                fund_code = endpoint_path.rsplit("/", 1)[-1].strip()
+                if not re.fullmatch(r"\d{6}", fund_code):
+                    raise ValueError(f"fund code must be 6 digits, got {fund_code!r}")
+                selected = self._selected_date_from_query(query)
+                self._send_envelope(self.api.quant_fund_detail(fund_code, selected), page="quant-fund", selected_date=selected)
             elif endpoint_path == "/api/system":
                 selected = self._selected_date_from_query(query)
                 self._send_envelope(self.api.system_page(selected), page="system", selected_date=selected)
@@ -1227,7 +1268,8 @@ def main(argv: list[str] | None = None) -> None:
     handler = ContractRequestHandler
     handler.api = OkraWebApi(Path(args.home))
     server = ThreadingHTTPServer((args.host, args.port), handler)
-    handler.api.start_bootstrap_alignment_async()
+    if not _env_enabled("OKRA_DESKTOP_SMOKE"):
+        handler.api.start_bootstrap_alignment_async()
     print(f"OKRA web API listening on http://{args.host}:{args.port}", flush=True)
     server.serve_forever()
 

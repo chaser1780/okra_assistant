@@ -56,19 +56,14 @@ def update_strategy_controls(
     net_buy_limit: float,
     dca_amount: float,
     report_mode: str,
-    core_target_pct: float | None = None,
-    satellite_target_pct: float | None = None,
-    tactical_target_pct: float | None = None,
-    defense_target_pct: float | None = None,
-    rebalance_band_pct: float | None = None,
 ) -> Path:
     path = agent_home / "config" / "strategy.toml"
     payload = tomllib.loads(path.read_text(encoding="utf-8"))
     payload.setdefault("portfolio", {})
     payload.setdefault("core_dca", {})
     payload.setdefault("schedule", {})
-    payload.setdefault("allocation", {})
-    payload["allocation"].setdefault("targets", {})
+    # 静态配置目标（[allocation.targets] 与 rebalance_band_pct）已于 2026-10-31 舍弃；
+    # 集中度阈值仍保留在 [allocation] 下，由 normalize_allocation_settings 读取。
     payload["portfolio"]["risk_profile"] = risk_profile
     payload["portfolio"]["cash_hub_floor"] = round(float(cash_hub_floor), 2)
     payload["portfolio"]["daily_max_trade_amount"] = round(float(gross_trade_limit), 2)
@@ -76,16 +71,11 @@ def update_strategy_controls(
     payload["portfolio"]["daily_max_net_buy_amount"] = round(float(net_buy_limit), 2)
     payload["core_dca"]["amount_per_fund"] = round(float(dca_amount), 2)
     payload["schedule"]["report_mode"] = report_mode
-    if core_target_pct is not None:
-        payload["allocation"]["targets"]["core_long_term"] = round(float(core_target_pct), 2)
-    if satellite_target_pct is not None:
-        payload["allocation"]["targets"]["satellite_mid_term"] = round(float(satellite_target_pct), 2)
-    if tactical_target_pct is not None:
-        payload["allocation"]["targets"]["tactical_short_term"] = round(float(tactical_target_pct), 2)
-    if defense_target_pct is not None:
-        payload["allocation"]["targets"]["cash_defense"] = round(float(defense_target_pct), 2)
-    if rebalance_band_pct is not None:
-        payload["allocation"]["rebalance_band_pct"] = round(float(rebalance_band_pct), 2)
+    # 已舍弃的静态目标：旧配置里若仍残留 targets/rebalance_band_pct，更新时一并清掉。
+    allocation = payload.get("allocation")
+    if isinstance(allocation, dict):
+        allocation.pop("targets", None)
+        allocation.pop("rebalance_band_pct", None)
     return dump_toml(path, payload)
 
 

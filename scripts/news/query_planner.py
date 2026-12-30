@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import html
 import re
-from collections import defaultdict
 from typing import Any
 
 from portfolio_exposure import infer_theme_family

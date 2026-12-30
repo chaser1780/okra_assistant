@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from artifact_boundary import assert_refactor_write_allowed, relative_posix
-from common import dump_json, load_json, timestamp_now
+from common import dump_json, load_json, load_json_if_exists, timestamp_now
 from strategy_skill_models import (
     REGISTRY_SCHEMA_VERSION,
     SKILL_EVENT_SCHEMA_VERSION,
@@ -58,13 +58,6 @@ def skill_markdown_path(agent_home: Path, skill_id: str) -> Path:
 
 def skill_event_log_path(agent_home: Path, skill_id: str) -> Path:
     return skill_dir(agent_home, skill_id) / "events.jsonl"
-
-
-def load_json_if_exists(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        return {}
-    payload = load_json(path)
-    return payload if isinstance(payload, dict) else {}
 
 
 def load_registry(agent_home: Path) -> StrategySkillRegistry:

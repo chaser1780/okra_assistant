@@ -104,15 +104,15 @@ def get_thread_session() -> requests.Session:
     return session
 
 
-def fetch_one_item(fund: dict, watchlist_by_code: dict, report_date: str) -> dict:
+def fetch_one_item(fund: dict, watchlist_by_code: dict, report_date: str, agent_home=None) -> dict:
     code = fund["fund_code"]
     meta = watchlist_by_code.get(code, {})
     category = meta.get("category", "unknown")
     try:
         raw = fetch_estimate(get_thread_session(), code)
         estimate_date, estimate_time = parse_timestamp(raw.get("gztime"))
-        estimate_freshness = classify_intraday_freshness(report_date, estimate_date, "基金估值")
-        official_nav_freshness = classify_official_nav_freshness(report_date, raw.get("jzrq"))
+        estimate_freshness = classify_intraday_freshness(report_date, estimate_date, "基金估值", agent_home=agent_home)
+        official_nav_freshness = classify_official_nav_freshness(report_date, raw.get("jzrq"), agent_home=agent_home)
         stale = estimate_freshness["is_stale"]
         return {
             "fund_code": code,
@@ -169,12 +169,12 @@ def fetch_one_item(fund: dict, watchlist_by_code: dict, report_date: str) -> dic
         }
 
 
-def build_live_items(portfolio: dict, watchlist_by_code: dict, report_date: str) -> list[dict]:
+def build_live_items(portfolio: dict, watchlist_by_code: dict, report_date: str, agent_home=None) -> list[dict]:
     items_by_index: dict[int, dict] = {}
     workers = min(4, max(1, len(portfolio["funds"])))
     with ThreadPoolExecutor(max_workers=workers) as executor:
         futures = {
-            executor.submit(fetch_one_item, fund, watchlist_by_code, report_date): index
+            executor.submit(fetch_one_item, fund, watchlist_by_code, report_date, agent_home): index
             for index, fund in enumerate(portfolio["funds"])
         }
         for future in as_completed(futures):
@@ -223,8 +223,8 @@ def build_quote_derived_items(agent_home, portfolio: dict, watchlist_by_code: di
             continue
 
         official_nav_date = quote.get("as_of_date")
-        estimate_freshness = classify_intraday_freshness(report_date, official_nav_date, "基金估值回退源")
-        official_nav_freshness = classify_official_nav_freshness(report_date, official_nav_date)
+        estimate_freshness = classify_intraday_freshness(report_date, official_nav_date, "基金估值回退源", agent_home=agent_home)
+        official_nav_freshness = classify_official_nav_freshness(report_date, official_nav_date, agent_home=agent_home)
         stale = True
         items.append(
             {
@@ -306,7 +306,7 @@ def main() -> None:
 
     for provider in provider_chain:
         if provider == "fundgz_1234567":
-            items = build_live_items(portfolio, watchlist_by_code, report_date)
+            items = build_live_items(portfolio, watchlist_by_code, report_date, agent_home)
             ok_count = ok_item_count(items)
             provider_attempts.append(
                 build_provider_attempt(
@@ -378,6 +378,7 @@ def main() -> None:
                 "items",
                 last_error or "fallback_requested",
                 max_business_day_gap=max_stale_business_days,
+                agent_home=agent_home,
             )
             if fallback_payload is not None:
                 payload = fallback_payload
@@ -408,6 +409,7 @@ def main() -> None:
             "items",
             last_error or "all_providers_failed",
             max_business_day_gap=max_stale_business_days,
+            agent_home=agent_home,
         )
         if payload is not None:
             item_count = len(payload.get("items", []))

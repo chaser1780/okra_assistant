@@ -23,13 +23,15 @@ def main() -> None:
     parser.add_argument("--fund-only", nargs="*")
     parser.add_argument("--benchmark-only", nargs="*")
     parser.add_argument("--proxy-only", nargs="*")
+    parser.add_argument("--incremental", action="store_true", help="Append-only refresh using stored NAV/benchmark caches.")
     args = parser.parse_args()
 
     agent_home = resolve_agent_home(args.agent_home)
     ensure_layout(agent_home)
 
-    fund_args = ["--only", *args.fund_only] if args.fund_only else None
-    benchmark_args = ["--only", *args.benchmark_only] if args.benchmark_only else None
+    common_extra = ["--incremental"] if args.incremental else []
+    fund_args = common_extra + (["--only", *args.fund_only] if args.fund_only else [])
+    benchmark_args = common_extra + (["--only", *args.benchmark_only] if args.benchmark_only else [])
     proxy_args = ["--only", *args.proxy_only] if args.proxy_only else None
     run_script("fetch_fund_nav_history.py", agent_home, fund_args)
     run_script("fetch_benchmark_history.py", agent_home, benchmark_args)

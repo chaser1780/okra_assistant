@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import re
 import urllib.parse
-from collections import Counter
 from datetime import datetime
 from typing import Any
 

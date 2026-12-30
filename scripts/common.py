@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -692,7 +693,25 @@ def dump_json(path: Path, payload: dict | list) -> Path:
         except OSError:
             pass
     raise last_error or PermissionError(f"Failed to replace {path}")
-    return path
+
+
+def content_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def load_json_if_exists(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    payload = load_json(path)
+    return payload if isinstance(payload, dict) else {}
 
 
 def lock_path(agent_home: Path, name: str) -> Path:
@@ -1281,3 +1300,60 @@ def _review_memory_from_long_memory(agent_home: Path) -> dict | None:
         "user_confirmed_memory": permanent_memory + core_memory,
         "memory_ledger_summary": ledger_summary,
     }
+
+
+# --- Quant data layer paths (WP-B, only-add; do not modify existing functions) ---
+
+
+def style_index_history_path(agent_home: Path, key: str) -> Path:
+    safe = str(key or "unknown").replace("/", "_").replace("\\", "_").replace(":", "_")
+    return agent_home / "db" / "style_index_history" / f"{safe}.json"
+
+
+def style_index_history_dir(agent_home: Path) -> Path:
+    return agent_home / "db" / "style_index_history"
+
+
+def factor_series_path(agent_home: Path, name: str) -> Path:
+    safe = str(name or "unknown").replace("/", "_").replace("\\", "_").replace(":", "_")
+    return agent_home / "db" / "factor_series" / f"{safe}.json"
+
+
+def factor_series_dir(agent_home: Path) -> Path:
+    return agent_home / "db" / "factor_series"
+
+
+def fund_holdings_path(agent_home: Path, fund_code: str) -> Path:
+    safe = str(fund_code or "unknown").replace("/", "_").replace("\\", "_").replace(":", "_")
+    return agent_home / "db" / "fund_holdings" / f"{safe}.json"
+
+
+def fund_holdings_dir(agent_home: Path) -> Path:
+    return agent_home / "db" / "fund_holdings"
+
+
+# --- Quant derived-signal product paths (WP-C, only-add) ---
+
+
+def quant_metrics_path(agent_home: Path, report_date: str) -> Path:
+    return agent_home / "db" / "quant_metrics" / f"{report_date}.json"
+
+
+def style_exposure_path(agent_home: Path, report_date: str) -> Path:
+    return agent_home / "db" / "style_exposure" / f"{report_date}.json"
+
+
+def manager_ability_path(agent_home: Path, report_date: str) -> Path:
+    return agent_home / "db" / "manager_ability" / f"{report_date}.json"
+
+
+def holdings_pit_path(agent_home: Path, report_date: str) -> Path:
+    return agent_home / "db" / "holdings_pit" / f"{report_date}.json"
+
+
+def decision_shadow_path(agent_home: Path, report_date: str) -> Path:
+    return agent_home / "db" / "decision_shadow" / f"{report_date}.json"
+
+
+def long_horizon_judgments_path(agent_home: Path, report_date: str) -> Path:
+    return agent_home / "db" / "long_horizon_judgments" / f"{report_date}.json"

@@ -136,7 +136,13 @@ def fetch_quotes(symbols: list[str], max_attempts: int = 3) -> dict[str, dict]:
     raise RuntimeError(f"Failed to fetch intraday proxy quotes: {last_error}")
 
 
-def attach_fund_meta(portfolio: dict, quote_map: dict[str, dict], report_date: str, stale_override: bool = False) -> list[dict]:
+def attach_fund_meta(
+    portfolio: dict,
+    quote_map: dict[str, dict],
+    report_date: str,
+    stale_override: bool = False,
+    agent_home: Path | None = None,
+) -> list[dict]:
     proxies = []
     for fund in portfolio["funds"]:
         proxy_symbol = fund.get("proxy_symbol")
@@ -145,7 +151,7 @@ def attach_fund_meta(portfolio: dict, quote_map: dict[str, dict], report_date: s
         item = quote_map.get(proxy_symbol)
         if not item:
             continue
-        freshness = classify_intraday_freshness(report_date, item.get("trade_date"), "代理行情")
+        freshness = classify_intraday_freshness(report_date, item.get("trade_date"), "代理行情", agent_home=agent_home)
         proxies.append(
             {
                 **item,
@@ -170,10 +176,10 @@ def attach_fund_meta(portfolio: dict, quote_map: dict[str, dict], report_date: s
     return proxies
 
 
-def build_live_payload(portfolio: dict, report_date: str, provider_name: str) -> dict:
+def build_live_payload(portfolio: dict, report_date: str, provider_name: str, agent_home: Path | None = None) -> dict:
     symbols = sorted({fund["proxy_symbol"] for fund in portfolio["funds"] if fund.get("proxy_symbol")})
     quote_map = fetch_quotes(symbols)
-    proxies = attach_fund_meta(portfolio, quote_map, report_date)
+    proxies = attach_fund_meta(portfolio, quote_map, report_date, agent_home=agent_home)
     return build_provider_payload(report_date, provider_name, "proxies", proxies)
 
 
@@ -209,7 +215,7 @@ def main() -> None:
 
         if provider in {"sina_hq_proxy", "sina_hq"}:
             try:
-                payload = build_live_payload(portfolio, report_date, provider)
+                payload = build_live_payload(portfolio, report_date, provider, agent_home)
                 item_count = len(payload.get("proxies", []))
                 provider_attempts.append(build_provider_attempt(provider, "ok", item_count=item_count, ok_count=item_count, selected=True))
                 break
@@ -219,7 +225,7 @@ def main() -> None:
                 continue
 
         if provider == "stale_snapshot":
-            payload = stale_fallback_from_recent_snapshot(target_path, report_date, provider, "proxies", last_error or "fallback_requested")
+            payload = stale_fallback_from_recent_snapshot(target_path, report_date, provider, "proxies", last_error or "fallback_requested", agent_home=agent_home)
             if payload is not None:
                 for item in payload.get("proxies", []):
                     item["freshness_status"] = "cross_day"
@@ -243,7 +249,7 @@ def main() -> None:
         provider_attempts.append(build_provider_attempt(provider, "unsupported", detail=f"Unsupported proxy provider: {provider}"))
 
     if payload is None and provider_config.allow_stale_fallback:
-        payload = stale_fallback_from_recent_snapshot(target_path, report_date, "stale_snapshot_auto", "proxies", last_error or "all_providers_failed")
+        payload = stale_fallback_from_recent_snapshot(target_path, report_date, "stale_snapshot_auto", "proxies", last_error or "all_providers_failed", agent_home=agent_home)
         if payload is not None:
             for item in payload.get("proxies", []):
                 item["freshness_status"] = "cross_day"

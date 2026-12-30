@@ -10,9 +10,12 @@ class QuoteSnapshot(TypedDict, total=False):
     benchmark: str
     nav: float
     cumulative_nav: float
-    day_change_pct: float
-    week_change_pct: float
-    month_change_pct: float
+    day_change_pct: float | None
+    week_change_pct: float | None
+    month_change_pct: float | None
+    day_change_pct_available: bool
+    week_change_pct_available: bool
+    month_change_pct_available: bool
     as_of_date: str
     requested_date: str
     date_match_type: str

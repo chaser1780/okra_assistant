@@ -107,6 +107,7 @@ fn diagnostic_api_base(value: &str) -> String {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DesktopRuntimeConfig {
+    version: String,
     mode: String,
     api_base: String,
     diagnostic_api_base: String,
@@ -121,6 +122,7 @@ fn runtime_config() -> DesktopRuntimeConfig {
         DesktopMode::Remote => remote_api_base(),
     };
     DesktopRuntimeConfig {
+        version: env!("CARGO_PKG_VERSION").to_string(),
         mode: mode.as_str().to_string(),
         diagnostic_api_base: diagnostic_api_base(&api_base),
         configured: mode == DesktopMode::Local || !api_base.is_empty(),
@@ -214,6 +216,15 @@ fn python_command(root: &Path) -> (String, Vec<String>) {
                     }
                 }
             }
+        }
+    }
+
+    // 项目内置虚拟环境优先于 PATH：桌面后端必须使用 .venv（已安装 numpy/scipy），
+    // 而不是 PATH 中可能存在的其它 Python。顺序仍为：OKRA_PYTHON_EXE > project.toml > .venv > PATH。
+    let venv_dir = root.join(".venv").join("Scripts");
+    for candidate in [venv_dir.join("pythonw.exe"), venv_dir.join("python.exe")] {
+        if candidate.is_file() {
+            return (candidate.to_string_lossy().into_owned(), Vec::new());
         }
     }
 

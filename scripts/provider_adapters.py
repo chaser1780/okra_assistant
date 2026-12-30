@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from common import business_day_gap, load_json, timestamp_now
+from common import TradingCalendarUnavailableError, business_day_gap, load_json, timestamp_now
 
 
 @dataclass
@@ -278,14 +278,25 @@ def _item_date(item: dict[str, Any]) -> str:
     return ""
 
 
-def _snapshot_within_age(payload: dict[str, Any], items_key: str, report_date: str, max_business_day_gap: int | None) -> bool:
+def _snapshot_within_age(
+    payload: dict[str, Any],
+    items_key: str,
+    report_date: str,
+    max_business_day_gap: int | None,
+    *,
+    agent_home: Path | None = None,
+) -> bool:
     if max_business_day_gap is None:
         return True
     dates = [_item_date(item) for item in payload.get(items_key, []) or [] if isinstance(item, dict)]
     dated = [value for value in dates if value]
     if not dated:
         return False
-    gaps = [business_day_gap(value, report_date) for value in dated]
+    try:
+        gaps = [business_day_gap(value, report_date, agent_home=agent_home) for value in dated]
+    except TradingCalendarUnavailableError:
+        # An unverifiable snapshot age cannot satisfy the freshness limit.
+        return False
     return all(gap is not None and 0 <= gap <= max_business_day_gap for gap in gaps)
 
 
@@ -298,6 +309,7 @@ def stale_fallback_from_recent_snapshot(
     *,
     stale_field: str = "stale",
     max_business_day_gap: int | None = None,
+    agent_home: Path | None = None,
 ) -> dict[str, Any] | None:
     for source_path in _dated_payload_candidates(target_path, report_date):
         try:
@@ -306,7 +318,7 @@ def stale_fallback_from_recent_snapshot(
             continue
         if not isinstance(existing_payload, dict) or _fallback_derived(existing_payload):
             continue
-        if not _snapshot_within_age(existing_payload, items_key, report_date, max_business_day_gap):
+        if not _snapshot_within_age(existing_payload, items_key, report_date, max_business_day_gap, agent_home=agent_home):
             continue
         payload = stale_fallback_payload(existing_payload, provider_name, items_key, reason, stale_field=stale_field)
         payload["report_date"] = report_date

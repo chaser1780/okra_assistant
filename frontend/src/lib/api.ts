@@ -6,6 +6,12 @@ import type {
   FundDetailPayload,
   FundLookupResponse,
   MemoryAction,
+  QuantAblationPayload,
+  QuantFundDetailPayload,
+  QuantLongHorizonPayload,
+  QuantShadowPayload,
+  QuantSignalStatsPayload,
+  QuantStatusPayload,
   ScreenshotPreview,
   Snapshot,
   StrategySimulationOverview
@@ -116,8 +122,14 @@ export function getFundDetail(fundCode: string, date?: string, range = "since_in
 export function runTask(
   kind: "daily" | "realtime",
   options: { force?: boolean; date?: string; automatic?: boolean } = {}
-): Promise<{ ok: boolean; pid: number; runId?: string; task: string; runDate: string; force?: boolean; logPath?: string; alreadyRunning?: boolean; skipped?: boolean; reason?: string }> {
+): Promise<{ ok: boolean; pid: number; runId?: string; task: string; runDate: string; force?: boolean; logPath?: string; alreadyRunning?: boolean; skipped?: boolean; reason?: string; calendar?: { ready?: boolean; reason?: string; checked_at?: string; coverage_start?: string; coverage_end?: string } }> {
   return request(`/api/run/${kind}`, { method: "POST", body: JSON.stringify(options) });
+}
+
+export function getTaskStatus(kind: "daily" | "realtime", date?: string): Promise<{ ok: boolean; task: string; runDate: string; running: boolean; pid: number; runId?: string; status?: string; endedAt?: string }> {
+  const params = new URLSearchParams({ kind });
+  if (date) params.set("date", date);
+  return request(`/api/run/status?${params.toString()}`);
 }
 
 export function recordExecutionTrade(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -215,4 +227,35 @@ export function openExternalUrl(url: string): Promise<{ ok: boolean; url: string
     method: "POST",
     body: JSON.stringify({ url })
   });
+}
+
+// ===== 量化对照只读路由（/api/quant/*）。产物缺失时后端返回 200 + status:"missing"，
+// 因此这里不做 zod 严格校验，保持宽松透传，由各面板自行容错渲染。 =====
+
+function quantDateQuery(date?: string) {
+  return date ? `?date=${encodeURIComponent(date)}` : "";
+}
+
+export function getQuantShadow(date?: string): Promise<QuantShadowPayload> {
+  return request<QuantShadowPayload>(`/api/quant/shadow${quantDateQuery(date)}`);
+}
+
+export function getQuantSignalStats(date?: string): Promise<QuantSignalStatsPayload> {
+  return request<QuantSignalStatsPayload>(`/api/quant/signal-stats${quantDateQuery(date)}`);
+}
+
+export function getQuantAblation(date?: string): Promise<QuantAblationPayload> {
+  return request<QuantAblationPayload>(`/api/quant/ablation${quantDateQuery(date)}`);
+}
+
+export function getQuantLongHorizon(date?: string): Promise<QuantLongHorizonPayload> {
+  return request<QuantLongHorizonPayload>(`/api/quant/long-horizon${quantDateQuery(date)}`);
+}
+
+export function getQuantFund(fundCode: string, date?: string): Promise<QuantFundDetailPayload> {
+  return request<QuantFundDetailPayload>(`/api/quant/fund/${encodeURIComponent(fundCode)}${quantDateQuery(date)}`);
+}
+
+export function getQuantStatus(): Promise<QuantStatusPayload> {
+  return request<QuantStatusPayload>("/api/quant/status");
 }

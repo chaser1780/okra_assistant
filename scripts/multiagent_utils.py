@@ -265,9 +265,12 @@ def consume_sse_response(response: requests.Response) -> dict:
                 continue
             line = raw_line.decode("utf-8", errors="replace")
             if line == "":
+                terminal_event = False
                 if data_lines:
                     data_text = "\n".join(data_lines).strip()
-                    if data_text and data_text != "[DONE]":
+                    if data_text == "[DONE]":
+                        terminal_event = True
+                    elif data_text:
                         event_json = json.loads(data_text)
                         events.append({"event": event_name, "data": event_json})
                         if event_name == "response.output_text.delta":
@@ -280,8 +283,15 @@ def consume_sse_response(response: requests.Response) -> dict:
                             failed_event = event_json
                         elif event_name == "error":
                             error_event = event_json
+                        terminal_event = event_name in {
+                            "response.completed",
+                            "response.failed",
+                            "error",
+                        }
                 event_name = ""
                 data_lines = []
+                if terminal_event:
+                    break
                 continue
             if line.startswith("event:"):
                 event_name = line.split(":", 1)[1].strip()

@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 from artifact_boundary import assert_refactor_write_allowed, relative_posix
-from common import dump_json, load_json, resolve_agent_home, resolve_date, timestamp_now
+from common import content_sha256, dump_json, load_json, load_json_if_exists, resolve_agent_home, resolve_date, timestamp_now
 from strategy_skill_store import (
-    SKILL_PACK_SCHEMA_VERSION,
     SKILL_USAGE_SCHEMA_VERSION,
     build_default_skill_pack,
     registry_path,
@@ -17,17 +15,6 @@ from strategy_skill_store import (
     skill_usage_path,
     write_skill_pack,
 )
-
-
-def content_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def load_json_if_exists(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        return {}
-    payload = load_json(path)
-    return payload if isinstance(payload, dict) else {}
 
 
 def source_artifacts(agent_home: Path, paths: list[Path]) -> list[dict[str, Any]]:

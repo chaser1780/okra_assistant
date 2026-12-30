@@ -33,20 +33,19 @@ def render_action_item(item: dict) -> list[str]:
 def render_bucket_summary(exposure: dict) -> list[str]:
     plan = exposure.get("allocation_plan", {})
     checklist = plan.get("bucket_checklist", []) or []
-    lines = ["## 目标配置与偏离"]
+    lines = ["## 当前组合分层"]
     for item in checklist:
         lines.append(f"- {item.get('label', item.get('bucket', '未知'))}：{item.get('detail', '暂无')}")
         guidance = item.get("guidance")
         if guidance:
             lines.append(f"- 配置说明：{guidance}")
-    lines.append(f"- 再平衡带宽：{plan.get('rebalance_band_pct', 5.0)}%")
-    lines.append(f"- 是否需要再平衡：{'是' if plan.get('rebalance_needed') else '否'}")
+    lines.append("- 静态配置目标比例与再平衡带宽已于 2026-10-31 舍弃，分层只展示当前结构。")
     return lines
 
 
 def render_bucket_actions(exposure: dict) -> list[str]:
     plan = exposure.get("allocation_plan", {})
-    lines = ["## 再平衡建议"]
+    lines = ["## 集中度提示"]
     for item in plan.get("rebalance_suggestions", []) or ["当前没有额外再平衡动作。"]:
         lines.append(f"- {item}")
     return lines
@@ -69,6 +68,8 @@ def render_bucket_holdings(exposure: dict) -> list[str]:
 def build_markdown(agent_home, portfolio: dict, advice: dict, strategy: dict, report_date: str) -> str:
     exposure = analyze_portfolio_exposure(portfolio, strategy)
     advice_mode = advice.get("advice_mode") or advice.get("source_mode") or "validated"
+    cash_hub_available = advice.get("cash_hub_available")
+    cash_hub_reference = "未知（未提供）" if cash_hub_available is None else money_line(float(cash_hub_available))
     allocation_plan = exposure.get("allocation_plan", {})
     delta_payload = load_json(recommendation_delta_path(agent_home, report_date)) if recommendation_delta_path(agent_home, report_date).exists() else {"items": []}
     evaluation = load_json(evaluation_snapshot_path(agent_home, report_date)) if evaluation_snapshot_path(agent_home, report_date).exists() else {}
@@ -85,7 +86,7 @@ def build_markdown(agent_home, portfolio: dict, advice: dict, strategy: dict, re
         f"- 总交易额度：{money_line(float(advice.get('daily_max_gross_trade_amount', advice['daily_max_trade_amount'])))}",
         f"- 净买入额度：{money_line(float(advice.get('daily_max_net_buy_amount', advice['daily_max_trade_amount'])))}",
         f"- 今日固定定投合计：{money_line(float(advice['fixed_dca_total']))}",
-        f"- 资金存储仓可调拨参考：{money_line(float(advice['cash_hub_available']))}",
+        f"- 资金存储仓可调拨参考：{cash_hub_reference}",
         f"- 建议模式：{advice_mode}",
         f"- 决策来源：{advice.get('decision_source', 'unknown') or 'unknown'}",
         "",
@@ -119,7 +120,7 @@ def build_markdown(agent_home, portfolio: dict, advice: dict, strategy: dict, re
             f"- 指数/ETF 联接占比：{exposure['concentration_metrics']['index_like_weight_pct']}%",
             f"- 高波动主题占比：{exposure['concentration_metrics']['high_volatility_theme_weight_pct']}%",
             f"- 防守缓冲占比：{exposure['concentration_metrics']['defensive_buffer_weight_pct']}%",
-            f"- 目标带宽：{allocation_plan.get('rebalance_band_pct', 5.0)}%",
+            "- 静态配置目标已舍弃，按当前结构与集中度阈值管理。",
         ]
     )
     for alert in exposure.get("alerts", []):

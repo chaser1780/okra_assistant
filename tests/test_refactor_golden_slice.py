@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -21,11 +21,11 @@ from replay_refactor_slice import build_artifacts, load_slice_inputs, run_slice
 
 class RefactorGoldenSliceTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.output_dir = PROJECT_ROOT / "db" / "refactor_shadow_runs" / SLICE_ID
-        shutil.rmtree(self.output_dir, ignore_errors=True)
+        self._temp_dir = tempfile.TemporaryDirectory(prefix="okra-refactor-slice-")
+        self.output_dir = Path(self._temp_dir.name) / "db" / "refactor_shadow_runs" / SLICE_ID
 
     def tearDown(self) -> None:
-        shutil.rmtree(self.output_dir, ignore_errors=True)
+        self._temp_dir.cleanup()
 
     def test_replay_from_fixture_is_deterministic(self) -> None:
         inputs = load_slice_inputs(SLICE_ID)

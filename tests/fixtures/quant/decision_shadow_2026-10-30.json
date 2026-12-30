@@ -1,0 +1,100 @@
+{
+  "schema_version": "quant.v1",
+  "kind": "decision_shadow",
+  "report_date": "2026-10-30",
+  "generated_at": "2026-10-30T23:54:52+08:00",
+  "status": "ok",
+  "active_mode": "legacy",
+  "warnings": [],
+  "portfolio": {
+    "r4_allocation": {
+      "current_pct": {},
+      "method": "current_bucket_structure",
+      "model": {
+        "status": "ok",
+        "method": "ledoit_wolf_shrinkage+hrp+bl+mv",
+        "funds": {
+          "110011": {
+            "current_weight": 0.5,
+            "hrp_weight": 0.5156,
+            "bl_weight": 0.5155,
+            "mv_weight": 0.5,
+            "implied_direction": "hold"
+          },
+          "000001": {
+            "current_weight": 0.5,
+            "hrp_weight": 0.4844,
+            "bl_weight": 0.4845,
+            "mv_weight": 0.5,
+            "implied_direction": "hold"
+          }
+        },
+        "shrinkage": 0.004,
+        "n_returns": 252,
+        "band_pct": 5.0,
+        "reason": null
+      },
+      "static_targets_retired": true
+    },
+    "r8_vol_target": {
+      "status": "ok",
+      "realized_vol": 0.0003,
+      "target_vol": 0.18,
+      "scale": 1.5,
+      "n_used": 63,
+      "weights_basis": "current_portfolio_weights"
+    }
+  },
+  "funds": {
+    "110011": {
+      "fund_name": "易方达蓝筹",
+      "category": "active_equity",
+      "legacy": {
+        "direction": "add",
+        "size_tier": "medium",
+        "source": "daily_scores",
+        "score": 75.0
+      },
+      "quant_v2": {
+        "direction": "add",
+        "size_tier": "none",
+        "quant_score": 70.0,
+        "confidence": "unavailable",
+        "confidence_score": 0.5,
+        "available": true,
+        "reasons": [
+          "quant_score=70.0",
+          "r6_confidence=unavailable(manager_ability_missing)",
+          "r6_ceiling_capped:none"
+        ]
+      },
+      "agree": true,
+      "status": "ok"
+    },
+    "000001": {
+      "fund_name": "华夏债券",
+      "category": "bond",
+      "legacy": {
+        "direction": "reduce",
+        "size_tier": "small",
+        "source": "daily_scores",
+        "score": 48.0
+      },
+      "quant_v2": {
+        "direction": "add",
+        "size_tier": "none",
+        "quant_score": 70.0,
+        "confidence": "unavailable",
+        "confidence_score": 0.5,
+        "available": true,
+        "reasons": [
+          "quant_score=70.0",
+          "r6_confidence=unavailable(manager_ability_missing)",
+          "r6_ceiling_capped:none"
+        ]
+      },
+      "agree": false,
+      "status": "ok"
+    }
+  }
+}

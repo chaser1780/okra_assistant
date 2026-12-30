@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 from pathlib import Path
 from typing import Any
 
 from artifact_boundary import assert_refactor_write_allowed, relative_posix
-from common import dump_json, resolve_agent_home, timestamp_now
+from common import content_sha256, dump_json, resolve_agent_home, timestamp_now
 
 
 SCHEMA_VERSION = "hard_constraint_catalog.v1"
@@ -16,10 +15,6 @@ INVENTORY_PATH = Path("docs/refactor_runs/2026-05-agent-memory-refactor/hard_con
 CATALOG_PATH = Path("db/refactor_shadow_runs/hard_constraint_catalog.json")
 
 GUARDRAIL_RE = re.compile(r"`(guardrail:[^`]+)`")
-
-
-def content_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def source_artifacts(agent_home: Path, inventory_path: Path) -> list[dict[str, Any]]:

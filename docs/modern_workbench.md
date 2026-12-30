@@ -364,9 +364,10 @@ CORS allows local React/Tauri origins including `127.0.0.1`, `localhost`, and
 
 ## Shadow Review Contract
 
-The future old-versus-new action-ticket comparison UI is specified in
-`docs/refactor_runs/2026-05-agent-memory-refactor/api_contracts_shadow_review.md`.
-It is read-only and non-executable by design.
+The read-only, non-executable old-versus-new action-ticket comparison surface is
+implemented by `app/shadow_review_service.py` and exposed at
+`GET /api/shadow-review?date=YYYY-MM-DD`. It stays display-only and never
+mutates portfolios, advice, or long memory.
 
 ## Runtime and Today Analysis
 

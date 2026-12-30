@@ -26,27 +26,21 @@ export function pageKeyFromPath(pathname: string): PageKey {
   return "today";
 }
 
+const PAGE_PATHS: Record<PageKey, string> = {
+  today: "/today",
+  portfolio: "/portfolio",
+  execution: "/execution",
+  research: "/research",
+  intelligence: "/intelligence",
+  realtime: "/realtime",
+  review: "/review",
+  shadowReview: "/shadow-review",
+  system: "/system",
+  fundDetail: "/today"
+};
+
 export function routeForPage(page: PageKey, selectedDate: string) {
-  const path =
-    page === "today"
-      ? "/today"
-      : page === "portfolio"
-        ? "/portfolio"
-        : page === "execution"
-          ? "/execution"
-          : page === "research"
-            ? "/research"
-            : page === "intelligence"
-              ? "/intelligence"
-              : page === "realtime"
-                ? "/realtime"
-                : page === "review"
-                  ? "/review"
-                  : page === "shadowReview"
-                    ? "/shadow-review"
-                    : page === "system"
-                      ? "/system"
-                      : "/today";
+  const path = PAGE_PATHS[page];
   return selectedDate ? `${path}?date=${encodeURIComponent(selectedDate)}` : path;
 }
 

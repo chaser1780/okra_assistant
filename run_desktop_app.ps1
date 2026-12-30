@@ -1,4 +1,4 @@
-$script:rebuildRequested = $false
+﻿$script:rebuildRequested = $false
 $script:autoRebuildWhenChanged = $false
 foreach ($arg in $args) {
     if ($arg -eq '-Rebuild' -or $arg -eq '--rebuild') {
@@ -73,76 +73,75 @@ if ((Test-Path $projectCargoBin) -and ($env:Path -notlike "*$projectCargoBin*"))
     $env:Path = "$projectCargoBin;$env:Path"
 }
 
-function Resolve-PythonCommand {
-    param([string]$ProjectRoot)
+. (Join-Path $agentHome 'scripts\common-runtime.ps1')
 
-    $projectToml = Join-Path $ProjectRoot 'project.toml'
-    $configured = ''
-    if (Test-Path $projectToml) {
-        $match = Select-String -Path $projectToml -Pattern '^\s*python_executable\s*=\s*"(.+)"\s*$' | Select-Object -First 1
-        if ($match -and $match.Matches.Count -gt 0) {
-            $configured = $match.Matches[0].Groups[1].Value.Trim()
-        }
-    }
+$timestamp = Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'
+$logPath = Join-Path $logDir ("desktop_" + $timestamp + ".log")
+$workbenchExe = Join-Path $frontendDir 'src-tauri\target\release\okra-workbench.exe'
+if ($desktopMode -eq 'remote') {
+    $diagnosticApiInput = $remoteApiBase
+} else {
+    $diagnosticApiInput = $localApiBase
+}
+$diagnosticApiBase = Get-SafeApiBase $diagnosticApiInput
+"OKRA desktop mode=$desktopMode api_base=$diagnosticApiBase" | Tee-Object -FilePath $logPath
 
-    $candidates = @()
-    if ($env:OKRA_PYTHON_EXE) {
-        $candidates += [pscustomobject]@{ Exe = $env:OKRA_PYTHON_EXE; Prefix = @() }
+function Show-DesktopError {
+    param([string]$Message)
+    try {
+        Add-Type -AssemblyName PresentationFramework
+        [System.Windows.MessageBox]::Show($Message, 'OKRA 启动失败', 'OK', 'Error') | Out-Null
+    } catch {
+        # 快捷方式可能运行在无交互桌面；日志仍是可见的失败证据。
     }
-    if ($configured) {
-        $candidates += [pscustomobject]@{ Exe = $configured; Prefix = @() }
-    }
-
-    $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
-    if ($pythonCommand) {
-        $candidates += [pscustomobject]@{ Exe = $pythonCommand.Source; Prefix = @() }
-    }
-
-    $pyCommand = Get-Command py -ErrorAction SilentlyContinue
-    if ($pyCommand) {
-        $candidates += [pscustomobject]@{ Exe = $pyCommand.Source; Prefix = @('-3') }
-    }
-
-    foreach ($candidate in $candidates) {
-        if (-not $candidate.Exe) {
-            continue
-        }
-        if (Test-Path $candidate.Exe) {
-            return $candidate
-        }
-        $resolved = Get-Command $candidate.Exe -ErrorAction SilentlyContinue
-        if ($resolved) {
-            return [pscustomobject]@{ Exe = $resolved.Source; Prefix = $candidate.Prefix }
-        }
-    }
-
-    throw "Unable to locate a usable Python interpreter. Set OKRA_PYTHON_EXE or project.toml [runtime].python_executable."
 }
 
 $pythonCommand = $null
 if ($desktopMode -eq 'local') {
-    $pythonCommand = Resolve-PythonCommand -ProjectRoot $agentHome
+    try {
+        $pythonCommand = Resolve-PythonCommand -ProjectRoot $agentHome
+    } catch {
+        $message = "无法找到 OKRA 的 Python 运行环境：$($_.Exception.Message)"
+        $message | Tee-Object -FilePath $logPath -Append
+        Show-DesktopError $message
+        exit 1
+    }
     $env:OKRA_PYTHON_EXE = $pythonCommand.Exe
+    try {
+        $pythonVersionOutput = (& $pythonCommand.Exe @($pythonCommand.Prefix) --version 2>&1 | Out-String).Trim()
+        $pythonVersionExit = $LASTEXITCODE
+    } catch {
+        $pythonVersionOutput = $_.Exception.Message
+        $pythonVersionExit = 1
+    }
+    "Local Python runtime: $pythonVersionOutput" | Tee-Object -FilePath $logPath -Append
+    $versionMatch = [regex]::Match($pythonVersionOutput, 'Python\s+(\d+)\.(\d+)')
+    $versionOk = $versionMatch.Success -and ([int]$versionMatch.Groups[1].Value -gt 3 -or ([int]$versionMatch.Groups[1].Value -eq 3 -and [int]$versionMatch.Groups[2].Value -ge 11))
+    if ($pythonVersionExit -ne 0 -or -not $versionOk) {
+        $message = "OKRA 需要 Python 3.11 或更高版本，当前运行环境为：$pythonVersionOutput"
+        $message | Tee-Object -FilePath $logPath -Append
+        Show-DesktopError $message
+        exit 1
+    }
 }
-$timestamp = Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'
-$logPath = Join-Path $logDir ("desktop_" + $timestamp + ".log")
-$workbenchExe = Join-Path $frontendDir 'src-tauri\target\release\okra-workbench.exe'
-$diagnosticApiBase = Get-SafeApiBase (if ($desktopMode -eq 'remote') { $remoteApiBase } else { $localApiBase })
-"OKRA desktop mode=$desktopMode api_base=$diagnosticApiBase" | Tee-Object -FilePath $logPath
 
 $npmCommand = Get-Command npm.cmd -ErrorAction SilentlyContinue
 if (-not $npmCommand) {
     $npmCommand = Get-Command npm -ErrorAction SilentlyContinue
 }
 if (-not (Test-Path $frontendDir)) {
-    "Tauri/React frontend is unavailable. Install Node.js dependencies or restore the frontend directory." | Tee-Object -FilePath $logPath
+    $message = "找不到桌面前端目录：$frontendDir"
+    $message | Tee-Object -FilePath $logPath -Append
+    Show-DesktopError $message
     exit 1
 }
 if (-not $npmCommand) {
-    if ((Test-Path $workbenchExe) -and -not $script:rebuildRequested -and -not $script:autoRebuildWhenChanged) {
-        "Node/npm is unavailable; using existing OKRA Workbench executable: $workbenchExe" | Tee-Object -FilePath $logPath
+    if ((Test-Path $workbenchExe) -and -not $script:rebuildRequested) {
+        "Node/npm is unavailable; using existing OKRA Workbench executable: $workbenchExe" | Tee-Object -FilePath $logPath -Append
     } else {
-        "Node/npm is unavailable. Install Node.js or use an existing executable without -Rebuild." | Tee-Object -FilePath $logPath
+        $message = "找不到 Node.js/npm，无法构建桌面端。请安装 Node.js，或去掉 -Rebuild 使用已有 exe。"
+        $message | Tee-Object -FilePath $logPath -Append
+        Show-DesktopError $message
         exit 1
     }
 }
@@ -151,6 +150,41 @@ $apiLogPath = Join-Path $logDir ("web_api_" + $timestamp + ".log")
 $apiErrPath = Join-Path $logDir ("web_api_" + $timestamp + ".err.log")
 $frontendLogPath = Join-Path $logDir ("frontend_" + $timestamp + ".log")
 $frontendErrPath = Join-Path $logDir ("frontend_" + $timestamp + ".err.log")
+
+if ($desktopMode -eq 'local') {
+    $preflightScript = Join-Path $agentHome 'scripts\preflight_check.py'
+    $preflightLogPath = Join-Path $logDir ("preflight_" + $timestamp + ".log")
+    "Running local desktop preflight (LLM probe skipped)." | Tee-Object -FilePath $logPath -Append
+    & $pythonCommand.Exe @($pythonCommand.Prefix) -B -X utf8 $preflightScript --agent-home $agentHome --scope desktop --skip-llm-probe 2>&1 | Out-File -FilePath $preflightLogPath -Encoding utf8
+    $preflightExit = $LASTEXITCODE
+    if ($preflightExit -ne 0) {
+        $message = "桌面启动预检失败（退出码 $preflightExit），已阻止本地 API 启动。详情：$preflightLogPath"
+        $message | Tee-Object -FilePath $logPath -Append
+        Show-DesktopError $message
+        exit $preflightExit
+    }
+    "Desktop preflight passed. See $preflightLogPath" | Tee-Object -FilePath $logPath -Append
+
+    $retentionScript = Join-Path $agentHome 'scripts\cleanup_retention.py'
+    if ($env:OKRA_DESKTOP_SMOKE -eq '1') {
+        "Smoke check: daily maintenance skipped." | Tee-Object -FilePath $logPath -Append
+    } elseif (Test-Path $retentionScript) {
+        $retentionLogPath = Join-Path $logDir ("retention_" + $timestamp + ".log")
+        $retentionErrPath = Join-Path $logDir ("retention_" + $timestamp + ".err.log")
+        $retentionArgs = @($pythonCommand.Prefix) + @('-B', '-X', 'utf8', $retentionScript, '--agent-home', $agentHome, '--daily-maintenance')
+        $retentionArgumentLine = ($retentionArgs | ForEach-Object { '"' + ([string]$_).Replace('"', '\"') + '"' }) -join ' '
+        try {
+            $retentionProcess = Start-Process -FilePath $pythonCommand.Exe -ArgumentList $retentionArgumentLine -WorkingDirectory $agentHome -WindowStyle Hidden -RedirectStandardOutput $retentionLogPath -RedirectStandardError $retentionErrPath -PassThru
+            "Daily retention maintenance started in the background (PID $($retentionProcess.Id))." | Tee-Object -FilePath $logPath -Append
+        } catch {
+            "Unable to start daily retention maintenance: $($_.Exception.Message)" | Tee-Object -FilePath $logPath -Append
+        }
+    } else {
+        "Daily retention maintenance is unavailable: $retentionScript was not found." | Tee-Object -FilePath $logPath -Append
+    }
+} else {
+    "Remote mode selected; local Python preflight and retention maintenance are skipped." | Tee-Object -FilePath $logPath -Append
+}
 
 function Test-WorkbenchNeedsBuild {
     param(
@@ -164,7 +198,8 @@ function Test-WorkbenchNeedsBuild {
 
     $exeTime = (Get-Item $ExecutablePath).LastWriteTimeUtc
     $sourcePaths = @(
-        (Join-Path $FrontendRoot 'dist'),
+        (Join-Path $FrontendRoot 'public'),
+        (Join-Path $FrontendRoot 'src-tauri\Cargo.lock'),
         (Join-Path $FrontendRoot 'src'),
         (Join-Path $FrontendRoot 'src-tauri\src'),
         (Join-Path $FrontendRoot 'src-tauri\icons'),
@@ -200,6 +235,44 @@ function Test-WorkbenchNeedsBuild {
     return $false
 }
 
+function Get-LatestWorkbenchSourceTime {
+    param([string]$FrontendRoot)
+
+    $latest = $null
+    $sourcePaths = @(
+        (Join-Path $FrontendRoot 'public'),
+        (Join-Path $FrontendRoot 'src-tauri\Cargo.lock'),
+        (Join-Path $FrontendRoot 'src'),
+        (Join-Path $FrontendRoot 'src-tauri\src'),
+        (Join-Path $FrontendRoot 'src-tauri\icons'),
+        (Join-Path $FrontendRoot 'src-tauri\Cargo.toml'),
+        (Join-Path $FrontendRoot 'src-tauri\build.rs'),
+        (Join-Path $FrontendRoot 'src-tauri\tauri.conf.json'),
+        (Join-Path $FrontendRoot 'package.json'),
+        (Join-Path $FrontendRoot 'package-lock.json'),
+        (Join-Path $FrontendRoot 'index.html'),
+        (Join-Path $FrontendRoot 'tsconfig.json'),
+        (Join-Path $FrontendRoot 'vite.config.ts'),
+        (Join-Path $FrontendRoot 'tailwind.config.js'),
+        (Join-Path $FrontendRoot 'postcss.config.js')
+    )
+    foreach ($path in $sourcePaths) {
+        if (-not (Test-Path $path)) { continue }
+        $item = Get-Item $path
+        $items = if ($item.PSIsContainer) {
+            Get-ChildItem $path -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike '*\target\*' }
+        } else {
+            @($item)
+        }
+        foreach ($candidate in $items) {
+            if ($null -eq $latest -or $candidate.LastWriteTimeUtc -gt $latest) {
+                $latest = $candidate.LastWriteTimeUtc
+            }
+        }
+    }
+    return $latest
+}
+
 function Get-ProcessExitCode {
     param([System.Diagnostics.Process]$Process)
 
@@ -230,9 +303,16 @@ function Get-ProcessUsingPath {
 }
 
 function Stop-ExistingDesktopHelpers {
+    $viteEntry = Join-Path $frontendDir 'node_modules\vite\bin\vite.js'
+    $apiPattern = [regex]::Escape($webApiPath)
+    $vitePattern = [regex]::Escape($viteEntry)
     Get-CimInstance Win32_Process | Where-Object {
-        $_.CommandLine -like "*$webApiPath*" -or
-        $_.CommandLine -like "*$frontendDir*node_modules*\\vite\\bin\\vite.js*"
+        $commandLine = [string]$_.CommandLine
+        if (-not $commandLine) { return $false }
+        $apiArgument = $commandLine -match "(?i)(?:`"$apiPattern`"|(?<!\S)$apiPattern(?=\s|$))"
+        $viteArgument = $commandLine -match "(?i)(?:`"$vitePattern`"|(?<!\S)$vitePattern(?=\s|$))"
+        ($_.Name -match '^(?i:pythonw?\.exe)$' -and $apiArgument) -or
+            ($_.Name -match '^(?i:node\.exe)$' -and $viteArgument)
     } | ForEach-Object {
         Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
     }
@@ -294,11 +374,13 @@ $apiProcess = $null
 
 if ($npmCommand -and -not (Test-Path (Join-Path $frontendDir 'node_modules'))) {
     Push-Location $frontendDir
-    & $npmCommand.Source install *> $frontendLogPath
+    & $npmCommand.Source ci 2>&1 | Out-File -FilePath $frontendLogPath -Encoding utf8
     $installExit = $LASTEXITCODE
     Pop-Location
     if ($installExit -ne 0) {
-        "npm install failed. See $frontendLogPath" | Tee-Object -FilePath $logPath
+        $message = "前端依赖安装失败（退出码 $installExit），详情：$frontendLogPath"
+        $message | Tee-Object -FilePath $logPath -Append
+        Show-DesktopError $message
         exit $installExit
     }
 }
@@ -309,35 +391,54 @@ try {
         $needsBuild = $script:rebuildRequested -or (-not (Test-Path $workbenchExe))
         $buildBlocked = $false
         if ($needsBuild -and -not $cargoCommand) {
-            "Cargo is unavailable and OKRA Workbench needs a rebuild. Install Rust/Cargo or use an existing executable." | Tee-Object -FilePath $logPath
+            $message = "当前桌面 exe 不存在或被要求重建，但找不到 Cargo。请安装 Rust/Cargo 后重试。"
+            $message | Tee-Object -FilePath $logPath -Append
+            Show-DesktopError $message
             $buildBlocked = $true
             $frontendExit = 1
         }
         if (-not $buildBlocked -and -not $needsBuild -and $script:autoRebuildWhenChanged) {
-            if ($cargoCommand) {
+            if ($cargoCommand -and $npmCommand) {
                 $needsBuild = Test-WorkbenchNeedsBuild -FrontendRoot $frontendDir -ExecutablePath $workbenchExe
             } else {
-                "Cargo is unavailable; skipping source freshness scan and using existing executable." | Tee-Object -FilePath $logPath
+                "Build tools unavailable; using existing executable." | Tee-Object -FilePath $logPath -Append
             }
         }
         $runningWorkbench = if (Test-Path $workbenchExe) { Get-ProcessUsingPath -ExecutablePath $workbenchExe } else { $null }
         if (-not $buildBlocked -and $needsBuild -and $runningWorkbench -and -not $script:rebuildRequested) {
-            "OKRA Workbench is already running (PID $($runningWorkbench.Id)); skipping rebuild of locked executable." | Tee-Object -FilePath $logPath
+            "OKRA Workbench is already running (PID $($runningWorkbench.Id)); skipping rebuild of locked executable." | Tee-Object -FilePath $logPath -Append
             "Close the running app and use .\run_desktop_app.ps1 -Rebuild to force a rebuild." | Tee-Object -FilePath $logPath -Append
             $needsBuild = $false
         }
         if ($buildBlocked) {
             $frontendExit = 1
         } elseif ($needsBuild -and $cargoCommand) {
-            "Building OKRA Workbench..." | Tee-Object -FilePath $logPath
+            "Building OKRA Workbench..." | Tee-Object -FilePath $logPath -Append
             $cargoLogPath = Join-Path $logDir ("tauri_" + $timestamp + ".log")
             $cargoErrPath = Join-Path $logDir ("tauri_" + $timestamp + ".err.log")
             $tauriProcess = Start-Process -FilePath $npmCommand.Source -ArgumentList @('run', 'tauri', '--', 'build', '--no-bundle') -WorkingDirectory $frontendDir -WindowStyle Hidden -RedirectStandardOutput $cargoLogPath -RedirectStandardError $cargoErrPath -PassThru
             $frontendExit = Get-ProcessExitCode -Process $tauriProcess
+            if ($frontendExit -ne 0) {
+                Show-DesktopError "OKRA 桌面更新失败，请查看 $cargoErrPath 和 $cargoLogPath"
+            }
         } else {
-            "Using existing OKRA Workbench executable: $workbenchExe" | Tee-Object -FilePath $logPath
+            "Using existing OKRA Workbench executable: $workbenchExe" | Tee-Object -FilePath $logPath -Append
             if (-not $script:autoRebuildWhenChanged) {
-                "Fast startup mode: skipped source freshness scan. Use .\run_desktop_app.ps1 -Rebuild after frontend or Tauri changes." | Tee-Object -FilePath $logPath -Append
+                if (Test-WorkbenchNeedsBuild -FrontendRoot $frontendDir -ExecutablePath $workbenchExe) {
+                    $warning = "OKRA 源码文件晚于当前桌面程序，当前启动将继续使用旧版 exe。请关闭应用后运行 .\run_desktop_app.ps1 -Rebuild 更新。"
+                    $exeTimestamp = (Get-Item $workbenchExe).LastWriteTimeUtc.ToString('o')
+                    $sourceTimestamp = Get-LatestWorkbenchSourceTime -FrontendRoot $frontendDir
+                    "Desktop executable is stale: source_utc=$($sourceTimestamp.ToString('o')) exe_utc=$exeTimestamp" | Tee-Object -FilePath $logPath -Append
+                    $warning | Tee-Object -FilePath $logPath -Append
+                    try {
+                        Add-Type -AssemblyName PresentationFramework
+                        [System.Windows.MessageBox]::Show($warning, 'OKRA Workbench', 'OK', 'Warning') | Out-Null
+                    } catch {
+                        # The log remains available when no interactive desktop is attached.
+                    }
+                } else {
+                    "Source freshness scan passed. Use .\run_desktop_app.ps1 -Rebuild to force a rebuild." | Tee-Object -FilePath $logPath -Append
+                }
             } else {
                 "Source freshness scan passed. Use .\run_desktop_app.ps1 -Rebuild to force a rebuild." | Tee-Object -FilePath $logPath -Append
             }
@@ -365,7 +466,10 @@ try {
                 Wait-Process -Id $appProcess.Id
                 $frontendExit = $appProcess.ExitCode
             } else {
-                "Tauri executable not found: $workbenchExe" | Tee-Object -FilePath $logPath
+                # "Tauri executable not found: legacy diagnostic marker retained for script compatibility."
+                $message = "找不到桌面程序 exe：$workbenchExe (Tauri executable not found: $workbenchExe)"
+                $message | Tee-Object -FilePath $logPath -Append
+                Show-DesktopError $message
                 $frontendExit = 1
             }
         }

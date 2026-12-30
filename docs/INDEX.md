@@ -14,13 +14,22 @@ past artifacts are needed.
 - `docs/cloud_migration_plan.md`: two-phase cloud migration plan, Tauri local/remote mode, Oracle VM + Cloudflare Access/Tunnel, and R2/D1 evolution checklist.
 - `config/retention.toml`: retention policy for rebuildable runtime artifacts.
 - `scripts/cleanup_retention.py`: dry-run-first cleanup planner; use explicit apply commands only after reviewing the generated plan.
-- `docs/refactor_runs/`: run-specific planning and execution records for larger architecture changes.
+- `docs/refactor_runs/2026-05-agent-memory-refactor/hard_constraints_inventory.md`: live input to `scripts/build_hard_constraint_catalog.py`; the completed 2026-05 agent-memory refactor planning/execution records were pruned and remain in git history.
 
 ## Current Design Docs
 
 - `docs/okra_unified_rag_architecture.md`: unified vector RAG architecture for Copilot Q&A and future today-analysis retrieval.
+- `docs/基金分析升级优化方案.md`: finance-core upgrade design (R1–R10, LLM-vs-quant ablation, light/dark line split), with implementation-status writeback per recommendation, and §7 go-live/switch instructions.
 - `docs/cloud_migration_plan.md`: current cloud-backend upgrade guide and TODO list.
-- `docs/refactor_runs/2026-05-agent-memory-refactor/`: current agent, action-ticket, memory layering, LangGraph, strategy-skill, schema, hard-constraint, and phase-checklist refactor plan.
+- `docs/rag_evaluation.md`: offline RAG evaluation set contract consumed by `scripts/rag_eval.py`.
+
+## Quantitative Upgrade Entrypoints (WP-A through WP-E)
+
+- Switch: `config/simulation.toml` `[decision_rules].mode` (`legacy` default; `quant_v2` to enable; `OKRA_QUANT_DISABLE=1` to force legacy).
+- New CLIs: `build_quant_metrics.py`, `style_analysis.py`, `manager_ability.py`, `build_holdings_pit.py`, `build_decision_shadow.py`, `build_long_horizon_judgments.py`, `build_signal_stats.py`, `sync_signal_memory.py`, `build_ablation_report.py`.
+- New artifacts: `db/quant_metrics/`, `db/style_exposure/`, `db/manager_ability/`, `db/holdings_pit/`, `db/decision_shadow/`, `db/long_horizon_judgments/`, `db/factor_series/`, `db/style_index_history/`, `db/signal_memory/signal_outcomes.sqlite`.
+- Config: `config/quant.toml`; nightly quant segment appended to `scripts/run_daily_pipeline.py`; frontend ShadowReviewPage / FundDetail quant block / Today mode badge; backend routes under `/api/quant/*`.
+- 2026-10-31: static allocation targets (`[allocation.targets]`) and the rebalance band were retired per user decision; bucket labels and concentration risk limits are retained; the daily quant segment incrementally refreshes `db/fund_nav_history/` and `db/benchmark_history/` (manual: `sync_history_store.py --incremental`); mode stays `legacy` for a 2–3 month shadow observation — re-evaluation criteria are in plan doc §7.2.
 
 ## Data Retention
 
@@ -59,10 +68,5 @@ python -B -X utf8 scripts\cleanup_retention.py --dry-run --assert-protected --re
 1. `README.md`
 2. `docs/modern_workbench.md`
 3. `docs/cloud_migration_plan.md`
-4. `docs/refactor_runs/2026-05-agent-memory-refactor/accepted_plan_index.md`
-5. `docs/refactor_runs/2026-05-agent-memory-refactor/06_execution_technical_plan.md`
-6. `docs/refactor_runs/2026-05-agent-memory-refactor/hard_constraints_inventory.md`
-7. `docs/refactor_runs/2026-05-agent-memory-refactor/11_review_refinement_and_vertical_slice.md`
-8. `docs/refactor_runs/2026-05-agent-memory-refactor/phase_checklists/phase_0_5_golden_vertical_slice.md`
-9. `docs/refactor_runs/2026-05-agent-memory-refactor/phase_checklists/phase_1_action_ticket_shadow.md`
-10. `docs/okra_unified_rag_architecture.md`
+4. `docs/okra_unified_rag_architecture.md`
+5. `docs/refactor_runs/2026-05-agent-memory-refactor/hard_constraints_inventory.md` (live hard-constraint inventory input)

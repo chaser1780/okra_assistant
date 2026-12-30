@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -12,7 +11,7 @@ from audit_phase8_readiness import build_phase8_audit
 from build_action_ticket_shadow import run_builder as run_action_ticket_builder
 from build_layered_retrieval_pack import run_builder as run_retrieval_pack_builder
 from build_official_advice_compat_preview import run_builder as run_compat_preview_builder
-from common import dump_json, resolve_agent_home, resolve_date, timestamp_now
+from common import content_sha256, dump_json, resolve_agent_home, resolve_date, timestamp_now
 from render_refactor_review import run_renderer
 
 
@@ -38,10 +37,6 @@ def baseline_path(agent_home: Path, baseline_name: str) -> Path:
 
 def markdown_path(agent_home: Path, baseline_name: str) -> Path:
     return baseline_dir(agent_home, baseline_name) / "baseline.md"
-
-
-def content_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def artifact_status(agent_home: Path, relative: str) -> dict[str, Any]:

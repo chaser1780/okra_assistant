@@ -1,7 +1,7 @@
 [project]
 name = "okra-assistant"
 display_name = "OKRA Assistant"
-version = "0.2.0"
+version = "0.2.1"
 status = "local-beta"
 created_at = "2026-03-10"
 owner = "qmq"
@@ -21,6 +21,7 @@ backup_dir = "backups"
 
 [runtime]
 python_executable = ""
+python_requires = ">=3.11"
 
 [features]
 multiagent = true

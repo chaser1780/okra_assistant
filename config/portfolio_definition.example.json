@@ -1,0 +1,12 @@
+{
+  "portfolio_name": "示例基金组合",
+  "funds": [
+    {
+      "fund_code": "000000",
+      "fund_name": "示例基金",
+      "role": "tactical",
+      "style_group": "example",
+      "allow_trade": false
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "portfolio_name": "示例基金组合",
+  "as_of_date": "2026-01-01",
+  "total_value": 0,
+  "holding_pnl": 0,
+  "funds": [
+    {
+      "fund_code": "000000",
+      "fund_name": "示例基金",
+      "role": "tactical",
+      "style_group": "example",
+      "cap_value": 1000,
+      "allow_trade": false,
+      "current_value": 0
+    }
+  ]
+}

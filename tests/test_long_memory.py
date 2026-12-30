@@ -13,12 +13,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from helpers import TempAgentHome
-from long_memory_store import approve_memory, build_execution_memory, build_fund_memory, list_memory_records, search_long_memory, stable_memory_id, upsert_memory_record
+from long_memory_store import _connect, approve_memory, build_execution_memory, build_fund_memory, init_long_memory, list_memory_records, search_long_memory, stable_memory_id, upsert_memory_record
 from learning_memory import run_learning_sync
 import run_today_analysis as run_today_module
 from run_today_analysis import _pending_backfill_dates, run_pending_backfills, run_today_analysis, should_run_pending_backfills
 from today_orchestrator import AlreadyRunningError, _paths, acquire_today_lock, get_active_runtime, release_today_lock
-from run_long_memory_analysis import run_memory_cycle
+from run_long_memory_analysis import MEMORY_AGENT_PROMPTS, _call_memory_agent, run_memory_cycle
 
 
 class LongMemoryTests(unittest.TestCase):
@@ -27,6 +27,46 @@ class LongMemoryTests(unittest.TestCase):
 
     def tearDown(self):
         self.agent.cleanup()
+
+    def test_long_memory_uses_wal_and_supports_concurrent_writes(self):
+        init_long_memory(self.agent.root)
+        conn = _connect(self.agent.root / "db" / "long_memory" / "memory.sqlite")
+        try:
+            self.assertEqual("wal", str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower())
+            self.assertEqual(30000, int(conn.execute("PRAGMA busy_timeout").fetchone()[0]))
+        finally:
+            conn.close()
+
+        barrier = threading.Barrier(3)
+        errors: list[Exception] = []
+
+        def write(index: int) -> None:
+            barrier.wait()
+            try:
+                upsert_memory_record(
+                    self.agent.root,
+                    {
+                        "memory_id": f"concurrent:{index}",
+                        "memory_type": "semantic",
+                        "domain": "market",
+                        "entity_key": f"concurrent-{index}",
+                        "title": f"Concurrent {index}",
+                        "text": "Concurrent write probe",
+                        "status": "candidate",
+                    },
+                )
+            except Exception as exc:  # pragma: no cover - assertion reports the concrete failure
+                errors.append(exc)
+
+        threads = [threading.Thread(target=write, args=(index,)) for index in range(2)]
+        for thread in threads:
+            thread.start()
+        barrier.wait()
+        for thread in threads:
+            thread.join(timeout=5)
+        self.assertFalse(errors, errors)
+        records = list_memory_records(self.agent.root, limit=10)
+        self.assertEqual({"concurrent:0", "concurrent:1"}, {item["memory_id"] for item in records})
 
     def test_today_lock_allows_only_one_concurrent_owner(self):
         paths = _paths(self.agent.root, "2026-05-08")
@@ -465,6 +505,38 @@ class LongMemoryTests(unittest.TestCase):
         )
         with self.assertRaises(RuntimeError):
             run_memory_cycle(self.agent.root, report_date, mock=True)
+
+    def test_memory_agents_receive_explicit_canonical_json_contract(self):
+        bundle = {"report_date": "2026-11-12", "context": {"funds": []}}
+
+        def respond_to_contract(agent_home, system_prompt, user_prompt, **kwargs):
+            self.assertIn("records=[]", system_prompt)
+            schema = json.loads(system_prompt.split("Output JSON schema:\n", 1)[1])
+            self.assertEqual({"agent_name", "summary", "records"}, set(schema["properties"]))
+            self.assertEqual(set(schema["properties"]), set(schema["required"]))
+            record_schema = schema["properties"]["records"]["items"]
+            self.assertEqual(set(record_schema["properties"]), set(record_schema["required"]))
+            self.assertFalse(record_schema["additionalProperties"])
+            self.assertEqual(schema, kwargs["schema"])
+            self.assertIn(f'agent_name must be {json.dumps(kwargs["request_name"])}', system_prompt)
+            self.assertEqual(bundle, json.loads(user_prompt))
+            self.assertEqual("xhigh", kwargs["reasoning_effort"])
+            return {"response_json": {"agent_name": kwargs["request_name"], "summary": "No supported new memory.", "records": []}}
+
+        with patch("run_long_memory_analysis.load_llm_config", return_value={"model_reasoning_effort": "xhigh"}), patch(
+            "run_long_memory_analysis.call_json_agent", side_effect=respond_to_contract
+        ):
+            for agent_name in MEMORY_AGENT_PROMPTS:
+                with self.subTest(agent_name=agent_name):
+                    output = _call_memory_agent(self.agent.root, agent_name, bundle, mock=False, report_date="2026-11-12")
+                    self.assertEqual(agent_name, output["agent_name"])
+                    self.assertEqual([], output["records"])
+
+    def test_memory_agent_does_not_hide_invalid_response_failure(self):
+        error = RuntimeError("Agent JSON missing required fields: agent_name, summary, records")
+        with patch("run_long_memory_analysis.call_json_agent", side_effect=error):
+            with self.assertRaisesRegex(RuntimeError, "missing required fields"):
+                _call_memory_agent(self.agent.root, "short_term_memory_analyst", {}, mock=False, report_date="2026-11-12")
 
 
 if __name__ == "__main__":

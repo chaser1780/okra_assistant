@@ -206,15 +206,8 @@ use_yangjibao_board_heat = true
 overrides_file = "market_overrides.json"
 
 [allocation]
-rebalance_band_pct = 5.0
 max_single_theme_family_pct = 30.0
 max_high_volatility_theme_pct = 45.0
-
-[allocation.targets]
-core_long_term = 50.0
-satellite_mid_term = 20.0
-tactical_short_term = 10.0
-cash_defense = 20.0
 """
 
 

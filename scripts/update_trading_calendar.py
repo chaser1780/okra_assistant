@@ -27,7 +27,6 @@ from common import (
     lock_path,
     resolve_agent_home,
     timestamp_now,
-    trading_calendar_path,
     trading_calendar_runtime_path,
     trading_calendar_update_state_path,
 )
@@ -384,17 +383,17 @@ def update_calendar(
 ) -> Path:
     session = requests.Session()
     existing = load_trading_calendar(agent_home)
-    years = [year - 1, year, year + 1]
+    years = [year, year - 1, year + 1]
     annual_payloads: list[dict[str, Any]] = []
     for target_year in years:
-        # Always refresh the requested year. Adjacent years are fetched when
-        # the existing cache does not already cover them.
+        # Refresh the requested year first. Adjacent notices may have left
+        # the public index or may not be published yet; they must not block it.
         if target_year != year and _coverage_has_year(existing, target_year):
             continue
-        sse_days, sse_notice_url = _fetch_exchange_calendar(sse_url, year=target_year, source="sse", session=session, timeout=timeout)
-        szse_days, szse_notice_url = _fetch_exchange_calendar(szse_url, year=target_year, source="szse", session=session, timeout=timeout)
-        annual_payloads.append(
-            build_calendar_payload(
+        try:
+            sse_days, sse_notice_url = _fetch_exchange_calendar(sse_url, year=target_year, source="sse", session=session, timeout=timeout)
+            szse_days, szse_notice_url = _fetch_exchange_calendar(szse_url, year=target_year, source="szse", session=session, timeout=timeout)
+            annual = build_calendar_payload(
                 target_year,
                 sse_days,
                 szse_days,
@@ -403,16 +402,27 @@ def update_calendar(
                 sse_index_url=sse_url,
                 szse_index_url=szse_url,
             )
-        )
+        except (requests.RequestException, RuntimeError, ValueError):
+            if target_year == year:
+                raise
+            continue
+        annual_payloads.append(annual)
     if not annual_payloads:
         raise RuntimeError("no annual calendar was refreshed")
-    if existing.get("coverage_start") and existing.get("coverage_end"):
-        # Preserve cached dates outside the refreshed year while removing the
-        # old target-year entries so an updated notice can replace them.
-        prefix = f"{year:04d}-"
+    refreshed_start = min(date.fromisoformat(item["coverage_start"]) for item in annual_payloads)
+    refreshed_end = max(date.fromisoformat(item["coverage_end"]) for item in annual_payloads)
+    if (
+        existing.get("coverage_start") and existing.get("coverage_end")
+        and str(existing["coverage_start"]) <= (refreshed_end + timedelta(days=1)).isoformat()
+        and str(existing["coverage_end"]) >= (refreshed_start - timedelta(days=1)).isoformat()
+    ):
+        # Preserve cached dates outside refreshed years while replacing all
+        # refreshed years. A disconnected cache cannot extend coverage across
+        # a year for which neither exchange has supplied a verified calendar.
+        prefixes = tuple(f"{item['calendar_version']}-" for item in annual_payloads)
         retained = dict(existing)
-        retained["holidays"] = [item for item in existing.get("holidays", []) or [] if not str(item).startswith(prefix)]
-        retained["makeup_trading_days"] = [item for item in existing.get("makeup_trading_days", []) or [] if not str(item).startswith(prefix)]
+        retained["holidays"] = [item for item in existing.get("holidays", []) or [] if not str(item).startswith(prefixes)]
+        retained["makeup_trading_days"] = [item for item in existing.get("makeup_trading_days", []) or [] if not str(item).startswith(prefixes)]
         annual_payloads.insert(0, retained)
     payload = merge_calendar_payloads(annual_payloads)
     target = trading_calendar_runtime_path(agent_home)

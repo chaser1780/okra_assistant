@@ -5,7 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Navigate, Outlet, Route, Routes, useLocation, useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { WorkbenchLayout, type PageKey } from "../components/okra/WorkbenchLayout";
 import { Card, EmptyState } from "../components/ui";
-import { runLongMemoryAction, runTask } from "../lib/api";
+import { getTaskStatus, runLongMemoryAction, runTask } from "../lib/api";
 import {
   useExecutionPageQuery,
   useIntelligencePageQuery,
@@ -43,6 +43,24 @@ type WorkbenchRouteContext = {
   refreshAll: () => Promise<void>;
 };
 
+type AutomaticRealtimeWindow = "morning" | "afternoon" | "after_close" | "outside";
+
+function automaticRealtimeWindow(): AutomaticRealtimeWindow {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Shanghai",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false
+  }).formatToParts(new Date());
+  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 0) % 24;
+  const minute = Number(parts.find((part) => part.type === "minute")?.value ?? 0);
+  const totalMinutes = hour * 60 + minute;
+  if (totalMinutes >= 570 && totalMinutes <= 690) return "morning";
+  if (totalMinutes >= 780 && totalMinutes <= 900) return "afternoon";
+  if (totalMinutes > 900) return "after_close";
+  return "outside";
+}
+
 export function AppRoutes() {
   return (
     <Routes>
@@ -70,6 +88,8 @@ function WorkbenchShell() {
   const [realtimeRunning, setRealtimeRunning] = useState(false);
   const [realtimeError, setRealtimeError] = useState("");
   const realtimeRequestInFlight = useRef(false);
+  const lastRealtimeRequestAt = useRef(0);
+  const afterCloseAttemptDate = useRef("");
   const [autoRunToday, setAutoRunToday] = useState(readAutoRunTodayPreference);
   const queryClient = useQueryClient();
   const requestedDate = searchParams.get("date") ?? "";
@@ -108,12 +128,27 @@ function WorkbenchShell() {
 
   const triggerRealtime = useCallback(async (automatic = false) => {
     if (realtimeRequestInFlight.current) return;
+    const realtimeWindow = automaticRealtimeWindow();
+    if (automatic && realtimeWindow === "outside") return;
+    if (automatic && realtimeWindow === "after_close" && afterCloseAttemptDate.current === today) return;
+    const now = Date.now();
+    if (automatic && now - lastRealtimeRequestAt.current < 60_000) return;
+    lastRealtimeRequestAt.current = now;
+    if (automatic && realtimeWindow === "after_close") afterCloseAttemptDate.current = today;
     realtimeRequestInFlight.current = true;
     if (!automatic) setRealtimeError("");
     setRealtimeRunning(true);
     try {
-      await runTask("realtime", { date: today, automatic });
-      await new Promise((resolve) => window.setTimeout(resolve, 4_000));
+      const started = await runTask("realtime", { date: today, automatic });
+      if (!started.skipped) {
+        const deadline = Date.now() + 10 * 60_000;
+        while (true) {
+          if (Date.now() >= deadline) throw new Error("实时任务超过 10 分钟仍未结束，请在运行中心查看任务状态。");
+          await new Promise((resolve) => window.setTimeout(resolve, 1_000));
+          const status = await getTaskStatus("realtime", today);
+          if (!status.running) break;
+        }
+      }
       await refreshAll();
       setRealtimeError("");
     } catch (err) {

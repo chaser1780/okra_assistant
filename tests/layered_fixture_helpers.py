@@ -104,7 +104,7 @@ def write_synthetic_inputs(agent, report_date: str = REPORT_DATE, memory_items: 
         "delayed_sell_proceeds": 0.0,
         "market_view": {"regime": "neutral", "risk_bias": "neutral", "key_drivers": [], "portfolio_implications": "", "summary": ""},
         "cross_fund_observations": [],
-        "allocation_plan": {"targets_pct": {}, "current_pct": {}, "drift_pct": {}, "rebalance_band_pct": 5.0, "max_single_theme_family_pct": 30.0, "max_high_volatility_theme_pct": 20.0, "status_by_bucket": {}, "bucket_checklist": [], "rebalance_needed": False, "rebalance_suggestions": []},
+        "allocation_plan": {"targets_pct": {"core_long_term": None, "satellite_mid_term": None, "tactical_short_term": None, "cash_defense": None}, "current_pct": {}, "drift_pct": {}, "static_targets_retired": True, "max_single_theme_family_pct": 30.0, "max_high_volatility_theme_pct": 20.0, "status_by_bucket": {}, "bucket_checklist": [], "rebalance_needed": False, "rebalance_suggestions": []},
         "strategy_bucket_summary": [{"name": "core", "value": 100000.0, "weight_pct": 100.0}],
         "advice_mode": "standard",
         "advice_is_fallback": False,

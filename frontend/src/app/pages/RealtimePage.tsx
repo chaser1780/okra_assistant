@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { RealtimePayload } from "../../lib/types";
-import { asNumber, lines, signedMoney, signedPct, text } from "../../lib/format";
+import { asNullableNumber, asNumber, lines, signedMoney, signedPct, text } from "../../lib/format";
 import { narrativeText, styleLabel, valueLabel } from "../../lib/display";
 import { Badge, Button, Card, DetailDrawer, EmptyState, MetricCard, SectionTitle } from "../../components/ui";
 import { ContributionBars, RiskScatterChart } from "../../components/okra/ChartPrimitives";
@@ -13,11 +13,11 @@ type RealtimeViewRow = {
   code: string;
   name: string;
   styleGroup: string;
-  change: number;
-  estimate: number;
-  proxy: number;
-  pnl: number;
-  anomaly: number;
+  change: number | null;
+  estimate: number | null;
+  proxy: number | null;
+  pnl: number | null;
+  anomaly: number | null;
   stale: boolean;
   changeText: string;
   pnlText: string;
@@ -36,7 +36,7 @@ function toneForChange(value: unknown) {
 }
 
 function numeric(item: Record<string, unknown>, key: string) {
-  return asNumber(item[key]);
+  return asNullableNumber(item[key]);
 }
 
 export function RealtimePage({
@@ -66,10 +66,10 @@ export function RealtimePage({
           changeText: signedPct(item.effective_change_pct),
           pnlText: signedMoney(item.estimated_intraday_pnl_amount),
           weightText: signedPct(item.position_weight_pct).replace("+", ""),
-           anomalyText: asNumber(item.anomaly_score).toFixed(2),
+           anomalyText: asNullableNumber(item.anomaly_score)?.toFixed(2) ?? "不可用",
            freshnessText: item.stale ? `滞后${Math.max(1, asNumber(item.freshness_age_business_days))}日` : "最新"
          }))
-        .sort((a, b) => Math.abs(b.change) - Math.abs(a.change)),
+        .sort((a, b) => Math.abs(b.change ?? 0) - Math.abs(a.change ?? 0)),
     [rows]
   );
   const modeRows = useMemo(() => {
@@ -92,10 +92,10 @@ export function RealtimePage({
 
       <section className="grid grid-cols-12 gap-4">
         <TerminalPanel title="观察收益贡献" meta="按组合影响排序" className="col-span-12 p-0 xl:col-span-7">
-          <div className="h-64 p-3"><ContributionBars points={viewRows.slice(0, 10).map((item) => ({ name: item.code, value: item.pnl }))} /></div>
+          <div className="h-64 p-3"><ContributionBars points={viewRows.slice(0, 10).filter((item): item is typeof item & { pnl: number } => item.pnl !== null).map((item) => ({ name: item.code, value: item.pnl }))} /></div>
         </TerminalPanel>
         <TerminalPanel title="风险暴露" meta="权重 VS 异常分数" className="col-span-12 p-0 xl:col-span-5">
-          <div className="h-64 p-3"><RiskScatterChart points={viewRows.map((item) => ({ fundCode: item.code, fundName: item.name, weightPct: Number.parseFloat(item.weightText) || 0, anomalyScore: item.anomaly, holdingPnl: item.pnl, styleGroup: item.styleGroup }))} /></div>
+          <div className="h-64 p-3"><RiskScatterChart points={viewRows.map((item) => ({ fundCode: item.code, fundName: item.name, weightPct: asNullableNumber(item.raw.position_weight_pct), anomalyScore: item.anomaly, holdingPnl: item.pnl, styleGroup: item.styleGroup }))} /></div>
         </TerminalPanel>
       </section>
 
@@ -208,7 +208,7 @@ function RealtimeStripChart({
   hovered: RealtimeViewRow | null;
   onHover: (row: RealtimeViewRow | null) => void;
 }) {
-  const maxAbs = Math.max(1, ...rows.map((item) => Math.abs(item.change)));
+  const maxAbs = Math.max(1, ...rows.map((item) => Math.abs(item.change ?? 0)));
   const barGap = rows.length <= 20 ? "gap-2.5" : rows.length <= 40 ? "gap-1.5" : "gap-1";
   return (
     <div className="space-y-3">
@@ -219,8 +219,9 @@ function RealtimeStripChart({
           style={{ gridTemplateColumns: `repeat(${Math.max(1, rows.length)}, minmax(0, 1fr))` }}
         >
           {rows.map((item) => {
-            const height = Math.max(4, (Math.abs(item.change) / maxAbs) * 102);
-            const positive = item.change >= 0;
+            const height = item.change === null ? 4 : Math.max(4, (Math.abs(item.change) / maxAbs) * 102);
+            const positive = item.change !== null && item.change > 0;
+            const unavailable = item.change === null;
             const isHovered = hovered?.code === item.code;
             return (
               <button
@@ -233,7 +234,7 @@ function RealtimeStripChart({
               >
                 <span
                   className={`absolute left-1/2 -translate-x-1/2 rounded-sm transition ${
-                    positive ? "bottom-1/2 bg-rose-400" : "top-1/2 bg-emerald-400"
+                    unavailable ? "top-1/2 bg-slate-600" : positive ? "bottom-1/2 bg-rose-400" : "top-1/2 bg-emerald-400"
                   } ${isHovered ? "ring-2 ring-white" : "group-hover:ring-2 group-hover:ring-white"}`}
                   style={{ height, width: "clamp(10px, 72%, 34px)" }}
                 />
@@ -254,7 +255,7 @@ function RealtimeStripChart({
                 {hovered.name} ({hovered.code})
               </div>
               <div>
-                <span className={hovered.change >= 0 ? "market-up" : "market-down"}>采用涨跌幅 {hovered.changeText}</span>
+                <span className={hovered.change === null ? "text-slate-400" : hovered.change > 0 ? "market-up" : "market-down"}>采用涨跌幅 {hovered.changeText}</span>
                 <span className="mx-2 text-slate-600">|</span>
                 <span className="text-cyan-200">今日收益 {hovered.pnlText}</span>
               </div>
@@ -283,8 +284,8 @@ function RealtimeDetail({
     ["估算持仓市值", text(item.estimated_position_value)],
     ["估算总收益率", signedPct(item.estimated_total_return_pct)],
     ["持仓权重", signedPct(item.position_weight_pct).replace("+", "")],
-    ["异常分数", asNumber(item.anomaly_score).toFixed(2)],
-    ["置信度", asNumber(item.confidence).toFixed(2)],
+    ["异常分数", asNullableNumber(item.anomaly_score)?.toFixed(2) ?? "不可用"],
+    ["置信度", asNullableNumber(item.confidence)?.toFixed(2) ?? "不可用"],
     ["估算模式", modeText(item.mode)],
     ["官方净值", text(item.official_nav)],
     ["官方净值日期", text(item.official_nav_date)],

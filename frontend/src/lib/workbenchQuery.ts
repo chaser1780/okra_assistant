@@ -1,5 +1,13 @@
 import { useQuery, type UseQueryOptions } from "@tanstack/react-query";
 import {
+  getQuantAblation,
+  getQuantFund,
+  getQuantLongHorizon,
+  getQuantShadow,
+  getQuantSignalStats,
+  getQuantStatus
+} from "./api";
+import {
   getExecutionPage,
   getFundDetailPage,
   getIntelligencePage,
@@ -17,6 +25,12 @@ import type {
   FundDetailPayload,
   IntelligencePagePayload,
   PortfolioPagePayload,
+  QuantAblationPayload,
+  QuantFundDetailPayload,
+  QuantLongHorizonPayload,
+  QuantShadowPayload,
+  QuantSignalStatsPayload,
+  QuantStatusPayload,
   RealtimePagePayload,
   ResearchPagePayload,
   ReviewPagePayload,
@@ -102,7 +116,6 @@ export function useRealtimePageQuery(date?: string, options?: QueryOverride<Real
     queryKey: workbenchQueryKeys.realtime(date),
     queryFn: () => getRealtimePage(date),
     staleTime: 10_000,
-    refetchInterval: 60_000,
     ...options
   });
 }
@@ -141,5 +154,70 @@ export function useFundDetailQuery(fundCode: string, date?: string, range?: stri
     staleTime: 30_000,
     ...options,
     enabled: Boolean(fundCode) && (options?.enabled ?? true)
+  });
+}
+
+// ===== 量化对照面板专用懒加载查询（只在对应面板挂载时发起请求）=====
+export const quantQueryKeys = {
+  shadow: (date?: string) => ["quant", "shadow", date ?? "latest"] as const,
+  signalStats: (date?: string) => ["quant", "signalStats", date ?? "latest"] as const,
+  ablation: (date?: string) => ["quant", "ablation", date ?? "latest"] as const,
+  longHorizon: (date?: string) => ["quant", "longHorizon", date ?? "latest"] as const,
+  fund: (fundCode: string, date?: string) => ["quant", "fund", fundCode, date ?? "latest"] as const,
+  status: () => ["quant", "status"] as const
+};
+
+export function useQuantShadowQuery(date?: string, options?: QueryOverride<QuantShadowPayload>) {
+  return useQuery({
+    queryKey: quantQueryKeys.shadow(date),
+    queryFn: () => getQuantShadow(date),
+    staleTime: 60_000,
+    ...options
+  });
+}
+
+export function useQuantSignalStatsQuery(date?: string, options?: QueryOverride<QuantSignalStatsPayload>) {
+  return useQuery({
+    queryKey: quantQueryKeys.signalStats(date),
+    queryFn: () => getQuantSignalStats(date),
+    staleTime: 120_000,
+    ...options
+  });
+}
+
+export function useQuantAblationQuery(date?: string, options?: QueryOverride<QuantAblationPayload>) {
+  return useQuery({
+    queryKey: quantQueryKeys.ablation(date),
+    queryFn: () => getQuantAblation(date),
+    staleTime: 120_000,
+    ...options
+  });
+}
+
+export function useQuantLongHorizonQuery(date?: string, options?: QueryOverride<QuantLongHorizonPayload>) {
+  return useQuery({
+    queryKey: quantQueryKeys.longHorizon(date),
+    queryFn: () => getQuantLongHorizon(date),
+    staleTime: 120_000,
+    ...options
+  });
+}
+
+export function useQuantFundQuery(fundCode: string, date?: string, options?: QueryOverride<QuantFundDetailPayload>) {
+  return useQuery({
+    queryKey: quantQueryKeys.fund(fundCode, date),
+    queryFn: () => getQuantFund(fundCode, date),
+    staleTime: 60_000,
+    ...options,
+    enabled: Boolean(fundCode) && (options?.enabled ?? true)
+  });
+}
+
+export function useQuantStatusQuery(options?: QueryOverride<QuantStatusPayload>) {
+  return useQuery({
+    queryKey: quantQueryKeys.status(),
+    queryFn: () => getQuantStatus(),
+    staleTime: 30_000,
+    ...options
   });
 }

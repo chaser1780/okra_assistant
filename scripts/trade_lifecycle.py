@@ -4,7 +4,7 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
-from common import load_json, parse_date_text
+from common import add_trading_days, is_trading_day, load_json, parse_date_text
 
 
 DEFAULT_CUTOFF_TIME = "15:00"
@@ -14,14 +14,18 @@ def is_business_day(value: date) -> bool:
     return value.weekday() < 5
 
 
-def next_business_day(value: date) -> date:
+def next_business_day(value: date, *, agent_home: Path | None = None) -> date:
+    if agent_home is not None:
+        return parse_date_text(add_trading_days(agent_home, value, 1)) or value
     current = value + timedelta(days=1)
     while not is_business_day(current):
         current += timedelta(days=1)
     return current
 
 
-def add_business_days(value: date, days: int) -> date:
+def add_business_days(value: date, days: int, *, agent_home: Path | None = None) -> date:
+    if agent_home is not None:
+        return parse_date_text(add_trading_days(agent_home, value, days)) or value
     current = value
     for _ in range(max(0, int(days))):
         current = next_business_day(current)
@@ -37,15 +41,24 @@ def parse_cutoff(value: str | None) -> time:
         return time(15, 0)
 
 
-def effective_trade_date(trade_date: str, trade_time: str = "", *, cutoff_time: str = DEFAULT_CUTOFF_TIME) -> str:
+def effective_trade_date(
+    trade_date: str,
+    trade_time: str = "",
+    *,
+    cutoff_time: str = DEFAULT_CUTOFF_TIME,
+    agent_home: Path | None = None,
+) -> str:
     parsed = parse_date_text(trade_date) or date.today()
-    if not is_business_day(parsed):
+    if agent_home is not None:
+        if not is_trading_day(agent_home, parsed):
+            return next_business_day(parsed, agent_home=agent_home).isoformat()
+    elif not is_business_day(parsed):
         return next_business_day(parsed).isoformat()
     if trade_time:
         try:
             submitted = datetime.strptime(trade_time[:5], "%H:%M").time()
             if submitted >= parse_cutoff(cutoff_time):
-                return next_business_day(parsed).isoformat()
+                return next_business_day(parsed, agent_home=agent_home).isoformat()
         except ValueError:
             pass
     return parsed.isoformat()
@@ -96,7 +109,7 @@ def resolve_trade_lifecycle(
 ) -> dict[str, Any]:
     fund = fund_lifecycle_overrides(agent_home, fund_code)
     cutoff = str(cutoff_time or fund.get("cutoff_time") or DEFAULT_CUTOFF_TIME)
-    effective = effective_trade_date(trade_date, trade_time, cutoff_time=cutoff)
+    effective = effective_trade_date(trade_date, trade_time, cutoff_time=cutoff, agent_home=agent_home)
     effective_date = parse_date_text(effective) or date.today()
     buy_days, sell_settle_days = default_confirm_days(fund, operation_type)
     confirm_days = int(
@@ -105,11 +118,15 @@ def resolve_trade_lifecycle(
     )
     if operation_type in {"sell", "convert_out"}:
         confirm_days = int(fund.get("confirm_days_sell", confirm_days) or confirm_days)
-    resolved_confirm = confirm_date or add_business_days(effective_date, confirm_days).isoformat()
+    resolved_confirm = confirm_date or add_business_days(effective_date, confirm_days, agent_home=agent_home).isoformat()
     resolved_settlement = settlement_date
     if not resolved_settlement:
         if operation_type in {"sell", "convert_out"}:
-            resolved_settlement = add_business_days(parse_date_text(resolved_confirm) or effective_date, sell_settle_days).isoformat()
+            resolved_settlement = add_business_days(
+                parse_date_text(resolved_confirm) or effective_date,
+                sell_settle_days,
+                agent_home=agent_home,
+            ).isoformat()
         else:
             resolved_settlement = resolved_confirm
     return {

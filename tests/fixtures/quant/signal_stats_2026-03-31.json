@@ -1,0 +1,169 @@
+{
+  "schema_version": "quant.v1",
+  "kind": "signal_stats",
+  "report_date": "2026-03-31",
+  "status": "ok",
+  "generated_at": "2026-10-30T23:14:59+08:00",
+  "warnings": [],
+  "config": {
+    "min_samples": 20,
+    "n_bins": 10,
+    "probability_mapping": "ticket/影子档位自带 confidence（0-1）时直接作为预测概率；缺失时按 size_tier 映射：{'small': 0.55, 'medium': 0.65, 'large': 0.75, 'none': 0.5}",
+    "confidence_tier_bounds": {
+      "low_below": 0.6,
+      "high_at": 0.75
+    },
+    "lookahead_policy": "仅使用 scoring_status=scored 且 evaluation_date<=report_date 的已结算样本",
+    "long_term_principle": "明线只评估短期交易信号命中率，不据此评价基金长期价值"
+  },
+  "sample_window": {
+    "start_date": "all_available",
+    "report_date": "2026-03-31"
+  },
+  "bright_line": {
+    "by_rule_set": {
+      "legacy": {
+        "n_scored_signals": 12,
+        "n_by_horizon": {
+          "T+1": 0,
+          "T+5": 12
+        },
+        "n_directional": 12
+      },
+      "quant_v2": {
+        "n_scored_signals": 24,
+        "n_by_horizon": {
+          "T+1": 0,
+          "T+5": 24
+        },
+        "n_directional": 24
+      },
+      "llm_layer": {
+        "n_scored_signals": 30,
+        "n_by_horizon": {
+          "T+1": 0,
+          "T+5": 30
+        },
+        "n_directional": 30
+      }
+    },
+    "groups": [
+      {
+        "rule_set": "legacy",
+        "direction": "bullish",
+        "confidence_tier": "unknown",
+        "size_tier": "small",
+        "category": "equity",
+        "horizon": "T+5",
+        "n": 12,
+        "status": "insufficient",
+        "hit_rate": 0.4166666666666667,
+        "avg_excess_pct": -0.5258333333333334,
+        "ir": -0.35202724923917705,
+        "note": "样本数 12 < min_samples 20，仅列计数与点估计，不做区间/校准推断"
+      },
+      {
+        "rule_set": "llm_layer",
+        "direction": "bearish",
+        "confidence_tier": "high",
+        "size_tier": "unknown",
+        "category": "bond",
+        "horizon": "T+5",
+        "n": 6,
+        "status": "insufficient",
+        "hit_rate": 0.6666666666666666,
+        "avg_excess_pct": -0.08333333333333333,
+        "ir": -0.11187681415318872,
+        "note": "样本数 6 < min_samples 20，仅列计数与点估计，不做区间/校准推断"
+      },
+      {
+        "rule_set": "llm_layer",
+        "direction": "bullish",
+        "confidence_tier": "high",
+        "size_tier": "unknown",
+        "category": "equity",
+        "horizon": "T+5",
+        "n": 8,
+        "status": "insufficient",
+        "hit_rate": 0.5,
+        "avg_excess_pct": 0.036250000000000004,
+        "ir": 0.016590435556272487,
+        "note": "样本数 8 < min_samples 20，仅列计数与点估计，不做区间/校准推断"
+      },
+      {
+        "rule_set": "llm_layer",
+        "direction": "bullish",
+        "confidence_tier": "medium",
+        "size_tier": "unknown",
+        "category": "equity",
+        "horizon": "T+5",
+        "n": 16,
+        "status": "insufficient",
+        "hit_rate": 0.375,
+        "avg_excess_pct": -0.314375,
+        "ir": -0.18889782853907341,
+        "note": "样本数 16 < min_samples 20，仅列计数与点估计，不做区间/校准推断"
+      },
+      {
+        "rule_set": "quant_v2",
+        "direction": "bullish",
+        "confidence_tier": "high",
+        "size_tier": "medium",
+        "category": "equity",
+        "horizon": "T+5",
+        "n": 8,
+        "status": "insufficient",
+        "hit_rate": 0.5,
+        "avg_excess_pct": -0.5375,
+        "ir": -0.3316425754411431,
+        "note": "样本数 8 < min_samples 20，仅列计数与点估计，不做区间/校准推断"
+      },
+      {
+        "rule_set": "quant_v2",
+        "direction": "bullish",
+        "confidence_tier": "high",
+        "size_tier": "small",
+        "category": "equity",
+        "horizon": "T+5",
+        "n": 8,
+        "status": "insufficient",
+        "hit_rate": 0.375,
+        "avg_excess_pct": -0.023749999999999966,
+        "ir": -0.01104980964691423,
+        "note": "样本数 8 < min_samples 20，仅列计数与点估计，不做区间/校准推断"
+      },
+      {
+        "rule_set": "quant_v2",
+        "direction": "bullish",
+        "confidence_tier": "medium",
+        "size_tier": "medium",
+        "category": "equity",
+        "horizon": "T+5",
+        "n": 4,
+        "status": "insufficient",
+        "hit_rate": 0.25,
+        "avg_excess_pct": -0.5025000000000001,
+        "ir": -0.3508735162072183,
+        "note": "样本数 4 < min_samples 20，仅列计数与点估计，不做区间/校准推断"
+      },
+      {
+        "rule_set": "quant_v2",
+        "direction": "bullish",
+        "confidence_tier": "medium",
+        "size_tier": "small",
+        "category": "equity",
+        "horizon": "T+5",
+        "n": 4,
+        "status": "insufficient",
+        "hit_rate": 0.5,
+        "avg_excess_pct": 0.43999999999999995,
+        "ir": 0.19308276756849208,
+        "note": "样本数 4 < min_samples 20，仅列计数与点估计，不做区间/校准推断"
+      }
+    ]
+  },
+  "dark_line": {
+    "note": "暗线为季度 horizon 长期判断（db/long_horizon_judgments），样本量天然偏小，不足时如实标注",
+    "groups": []
+  }
+}

@@ -24,6 +24,60 @@
   --surface-2: 219 25% 14%;
   --surface-3: 216 27% 18%;
   --shadow-color: 220 45% 3%;
+  --ui-grid: rgba(103, 232, 249, 0.012);
+  --ui-panel: rgba(11, 14, 18, 0.94);
+  --ui-panel-muted: rgba(5, 6, 9, 0.92);
+  --ui-chart-grid: rgba(255, 255, 255, 0.015);
+  --ui-chart-line: #1e293b;
+  --ui-chart-label: #94a3b8;
+  --chart-grid: #1b252d;
+  --chart-label: #718096;
+  --chart-up: #fb7185;
+  --chart-down: #34d399;
+  --chart-accent: #22d3ee;
+  --chart-danger: #fb7185;
+  --chart-warning: #f59e0b;
+  --chart-tooltip: #0f172a;
+  --chart-tooltip-border: #334155;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --background: 210 24% 96%;
+  --foreground: 215 28% 17%;
+  --card: 0 0% 100%;
+  --card-foreground: 215 28% 17%;
+  --muted: 210 20% 91%;
+  --muted-foreground: 215 16% 38%;
+  --accent: 190 78% 32%;
+  --accent-foreground: 0 0% 100%;
+  --border: 214 20% 78%;
+  --success: 155 64% 32%;
+  --warning: 32 88% 38%;
+  --danger: 328 68% 43%;
+  --info: 211 74% 42%;
+  --market-up: 4 78% 50%;
+  --market-down: 158 68% 34%;
+  --surface-0: 210 24% 96%;
+  --surface-1: 0 0% 100%;
+  --surface-2: 210 20% 92%;
+  --surface-3: 210 18% 87%;
+  --shadow-color: 215 28% 17%;
+  --ui-grid: transparent;
+  --ui-panel: hsl(var(--surface-1));
+  --ui-panel-muted: hsl(var(--surface-2));
+  --ui-chart-grid: rgba(15, 23, 42, 0.08);
+  --ui-chart-line: #cbd5e1;
+  --ui-chart-label: #475569;
+  --chart-grid: #cbd5e1;
+  --chart-label: #475569;
+  --chart-up: #be123c;
+  --chart-down: #047857;
+  --chart-accent: #0e7490;
+  --chart-danger: #be123c;
+  --chart-warning: #b45309;
+  --chart-tooltip: #ffffff;
+  --chart-tooltip-border: #cbd5e1;
 }
 
 * {
@@ -39,13 +93,96 @@ body,
 
 body {
   background: hsl(var(--background));
-  background-image: linear-gradient(rgba(103, 232, 249, 0.012) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(103, 232, 249, 0.012) 1px, transparent 1px);
+  background-image: linear-gradient(var(--ui-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--ui-grid) 1px, transparent 1px);
   background-size: 44px 44px;
   color: hsl(var(--foreground));
   font-family: "Inter", "Microsoft YaHei UI", "Segoe UI", sans-serif;
   letter-spacing: 0;
   background-color: #050609;
+}
+
+.text-slate-500 { color: #94a3b8 !important; }
+.text-slate-600 { color: #8192a8 !important; }
+.text-slate-700 { color: #71839a !important; }
+.text-rose-100,
+.text-rose-200,
+.text-rose-300 { color: hsl(var(--danger)) !important; }
+
+:root[data-theme="light"] body {
+  background-color: hsl(var(--background));
+  background-image: none;
+}
+
+:root[data-theme="light"] .terminal-grid-shell,
+:root[data-theme="light"] .terminal-panel,
+:root[data-theme="light"] .terminal-rail,
+:root[data-theme="light"] .terminal-context-item,
+:root[data-theme="light"] .terminal-chart {
+  background-color: hsl(var(--surface-1));
+  background-image: none;
+  color: hsl(var(--foreground));
+}
+
+:root[data-theme="light"] [class~="text-slate-50"] { color: #172333 !important; }
+:root[data-theme="light"] [class~="text-slate-100"] { color: #1c2a3a !important; }
+:root[data-theme="light"] [class~="text-slate-200"] { color: #26374a !important; }
+:root[data-theme="light"] [class~="text-slate-300"] { color: #35485d !important; }
+:root[data-theme="light"] [class~="text-slate-400"] { color: #455a70 !important; }
+:root[data-theme="light"] [class~="text-slate-500"] { color: #52677d !important; }
+:root[data-theme="light"] [class~="text-slate-600"] { color: #5c7085 !important; }
+:root[data-theme="light"] [class~="text-slate-700"] { color: #64788d !important; }
+:root[data-theme="light"] [class~="bg-slate-950"],
+:root[data-theme="light"] [class~="bg-slate-900"],
+:root[data-theme="light"] [class~="bg-slate-800"],
+:root[data-theme="light"] [class~="bg-slate-950/40"],
+:root[data-theme="light"] [class~="bg-slate-950/60"],
+:root[data-theme="light"] [class~="bg-slate-900/40"],
+:root[data-theme="light"] [class~="bg-slate-900/60"],
+:root[data-theme="light"] [class~="bg-slate-800/40"],
+:root[data-theme="light"] [class~="bg-slate-800/60"],
+:root[data-theme="light"] [class~="bg-[#0b0e12]"],
+:root[data-theme="light"] [class~="bg-[#050609]"],
+:root[data-theme="light"] [class~="bg-[#0b1116]"] {
+  background-color: var(--ui-panel-muted) !important;
+}
+:root[data-theme="light"] [class~="border-slate-800"],
+:root[data-theme="light"] [class~="border-slate-800/70"],
+:root[data-theme="light"] [class~="border-slate-800/80"],
+:root[data-theme="light"] [class~="border-slate-700"],
+:root[data-theme="light"] [class~="border-slate-700/80"] {
+  border-color: #c6d0da !important;
+}
+:root[data-theme="light"] .okra-button-primary {
+  border-color: #0f766e !important;
+  background-color: #0f766e !important;
+  color: #ffffff !important;
+}
+:root[data-theme="light"] .okra-button-primary:hover {
+  background-color: #115e59 !important;
+}
+:root[data-theme="light"] .terminal-footer,
+:root[data-theme="light"] .terminal-context-label,
+:root[data-theme="light"] .terminal-live,
+:root[data-theme="light"] .terminal-freshness {
+  color: #52677d;
+}
+
+:root[data-quiet="true"] body,
+:root[data-quiet="true"] .terminal-grid-shell,
+:root[data-quiet="true"] .terminal-chart {
+  background-image: none !important;
+}
+
+:root[data-quiet="true"] .terminal-scanline,
+:root[data-quiet="true"] .terminal-panel::before,
+:root[data-quiet="true"] .terminal-panel::after {
+  display: none;
+}
+
+:root[data-quiet="true"] .terminal-heartbeat {
+  animation: none;
+  box-shadow: none;
 }
 
 button,
@@ -79,7 +216,7 @@ textarea {
   position: relative;
   overflow: hidden;
   border: 1px solid rgba(112, 135, 147, 0.28);
-  background: rgba(11, 14, 18, 0.94);
+  background: var(--ui-panel);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 16px 38px rgba(0, 0, 0, 0.26);
 }
 
@@ -129,7 +266,7 @@ textarea {
   position: relative;
   min-height: 0;
   padding: 10px 12px 12px;
-  background-image: linear-gradient(rgba(255, 255, 255, 0.015) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, 0.015) 1px, transparent 1px);
+  background-image: linear-gradient(var(--ui-chart-grid) 1px, transparent 1px), linear-gradient(90deg, var(--ui-chart-grid) 1px, transparent 1px);
   background-size: 32px 32px;
 }
 
@@ -203,7 +340,7 @@ textarea {
   gap: 8px;
   min-height: 48px;
   padding: 8px 10px;
-  background: rgba(5, 6, 9, 0.92);
+  background: var(--ui-panel-muted);
 }
 
 .terminal-context-status { gap: 9px; }
@@ -233,7 +370,7 @@ textarea {
   gap: 10px;
   border: 1px solid rgba(112, 135, 147, 0.24);
   padding: 7px 10px;
-  background: rgba(5, 6, 9, 0.78);
+  background: var(--ui-panel-muted);
 }
 
 .simulation-track-divider {

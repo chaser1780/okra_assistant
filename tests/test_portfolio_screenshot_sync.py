@@ -11,6 +11,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from helpers import TempAgentHome
+from common import load_llm_config
 from sync_portfolio_from_screenshots import apply_sync_preview, build_sync_preview, call_screenshot_vision, normalize_fund_name
 
 
@@ -278,7 +279,7 @@ class PortfolioScreenshotSyncTests(unittest.TestCase):
             result = call_screenshot_vision(self.agent.root, [image_path], "alipay")
 
         self.assertEqual(result["provider"], "alipay")
-        self.assertEqual(captured["payload"]["model"], "gpt-5.5")
+        self.assertEqual(captured["payload"]["model"], load_llm_config(self.agent.root)["model"])
         self.assertEqual(captured["payload"]["reasoning"]["effort"], "low")
         image_items = [
             item

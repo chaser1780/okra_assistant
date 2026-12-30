@@ -154,6 +154,126 @@ class TradingCalendarTests(unittest.TestCase):
         finally:
             agent.cleanup()
 
+    def test_missing_adjacent_notices_do_not_block_current_year_refresh(self):
+        agent = TempAgentHome()
+        try:
+            legacy = agent.root / "config" / "trading_calendar.json"
+            legacy.write_text(json.dumps({
+                "calendar_version": "2026",
+                "source": "sse+szse",
+                "checked_at": "2026-10-26T11:30:01+08:00",
+                "coverage_start": "2026-01-01",
+                "coverage_end": "2026-12-31",
+                "holidays": ["2026-01-06"],
+                "makeup_trading_days": [],
+            }), encoding="utf-8")
+            before = legacy.read_bytes()
+            days = parse_official_notice(SSE_NOTICE, expected_year=2026)
+
+            def fetch(url, *, year, source, **kwargs):
+                if year != 2026:
+                    raise RuntimeError(f"{source} calendar returned no complete official notice for {year}")
+                return days, SSE_NOTICE_URL if source == "sse" else SZSE_NOTICE_URL
+
+            with patch("update_trading_calendar._fetch_exchange_calendar", side_effect=fetch) as fetched:
+                path = update_calendar(agent.root, year=2026)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual([2026, 2026, 2025, 2027], [call.kwargs["year"] for call in fetched.call_args_list])
+            self.assertEqual("2026-01-01", payload["coverage_start"])
+            self.assertEqual("2026-12-31", payload["coverage_end"])
+            self.assertIn("2026-01-02", payload["holidays"])
+            self.assertNotIn("2026-01-06", payload["holidays"])
+            self.assertTrue(trading_calendar_status(agent.root, "2026-11-12")["ready"])
+            self.assertFalse(trading_calendar_status(agent.root, "2027-01-04")["ready"])
+            self.assertEqual(before, legacy.read_bytes())
+        finally:
+            agent.cleanup()
+
+    def test_available_adjacent_year_extends_coverage_without_inventing_missing_year(self):
+        agent = TempAgentHome()
+        try:
+            agent.write_json("config/trading_calendar.json", {"holidays": [], "makeup_trading_days": []})
+            current_days = parse_official_notice(SSE_NOTICE, expected_year=2026)
+            prior_days = {item.replace("2026-", "2025-") for item in current_days}
+
+            def fetch(url, *, year, source, **kwargs):
+                if year == 2027:
+                    raise requests.HTTPError("annual notice not published")
+                return (current_days if year == 2026 else prior_days), f"https://{source}.example/{year}"
+
+            with patch("update_trading_calendar._fetch_exchange_calendar", side_effect=fetch):
+                path = update_calendar(agent.root, year=2026)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual("2025-01-01", payload["coverage_start"])
+            self.assertEqual("2026-12-31", payload["coverage_end"])
+            self.assertTrue(trading_calendar_status(agent.root, "2025-12-31")["ready"])
+            self.assertFalse(trading_calendar_status(agent.root, "2027-01-04")["ready"])
+        finally:
+            agent.cleanup()
+
+    def test_refresh_preserves_cached_adjacent_holidays_and_makeup_days(self):
+        agent = TempAgentHome()
+        try:
+            agent.write_json("config/trading_calendar.json", {
+                "calendar_version": "2025-2026",
+                "source": "sse+szse",
+                "checked_at": "2026-10-26T11:30:01+08:00",
+                "coverage_start": "2025-01-01",
+                "coverage_end": "2026-12-31",
+                "holidays": ["2025-01-01", "2026-01-06"],
+                "makeup_trading_days": ["2025-01-04", "2026-01-04"],
+            })
+            current_days = parse_official_notice(SSE_NOTICE, expected_year=2026)
+
+            def fetch(url, *, year, source, **kwargs):
+                if year != 2026:
+                    raise RuntimeError("annual notice unavailable")
+                return current_days, SSE_NOTICE_URL if source == "sse" else SZSE_NOTICE_URL
+
+            with patch("update_trading_calendar._fetch_exchange_calendar", side_effect=fetch) as fetched:
+                path = update_calendar(agent.root, year=2026)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual([2026, 2026, 2027], [call.kwargs["year"] for call in fetched.call_args_list])
+            self.assertEqual("2025-01-01", payload["coverage_start"])
+            self.assertEqual("2026-12-31", payload["coverage_end"])
+            self.assertIn("2025-01-01", payload["holidays"])
+            self.assertIn("2025-01-04", payload["makeup_trading_days"])
+            self.assertNotIn("2026-01-06", payload["holidays"])
+            self.assertNotIn("2026-01-04", payload["makeup_trading_days"])
+            self.assertIn("2026-01-02", payload["holidays"])
+        finally:
+            agent.cleanup()
+
+    def test_disconnected_cached_year_does_not_invent_coverage_for_missing_year(self):
+        agent = TempAgentHome()
+        try:
+            agent.write_json("config/trading_calendar.json", {
+                "calendar_version": "2024",
+                "source": "sse+szse",
+                "checked_at": "2024-12-01T00:00:00+08:00",
+                "coverage_start": "2024-01-01",
+                "coverage_end": "2024-12-31",
+                "holidays": ["2024-01-01"],
+                "makeup_trading_days": [],
+            })
+            current_days = parse_official_notice(SSE_NOTICE, expected_year=2026)
+
+            def fetch(url, *, year, source, **kwargs):
+                if year != 2026:
+                    raise RuntimeError("annual notice unavailable")
+                return current_days, SSE_NOTICE_URL if source == "sse" else SZSE_NOTICE_URL
+
+            with patch("update_trading_calendar._fetch_exchange_calendar", side_effect=fetch):
+                path = update_calendar(agent.root, year=2026)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual("2026-01-01", payload["coverage_start"])
+            self.assertEqual("2026-12-31", payload["coverage_end"])
+            self.assertNotIn("2024-01-01", payload["holidays"])
+            self.assertTrue(trading_calendar_status(agent.root, "2026-11-12")["ready"])
+            self.assertEqual("trading_calendar_date_out_of_coverage", trading_calendar_status(agent.root, "2025-01-01")["reason"])
+        finally:
+            agent.cleanup()
+
     def test_update_failure_preserves_cache_and_daily_attempt_is_deduplicated(self):
         agent = TempAgentHome()
         try:

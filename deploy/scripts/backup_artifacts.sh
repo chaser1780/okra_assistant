@@ -101,6 +101,9 @@ include_paths=(
   config/agents.toml
   config/benchmark_mappings.json
   config/portfolio.json
+  config/portfolio_definition.json
+  config/quant.toml
+  config/simulation.toml
   config/production.toml
   config/rag.toml
   config/realtime_valuation.toml
@@ -113,6 +116,8 @@ include_paths=(
   deploy
   project.toml
   requirements.txt
+  pyproject.toml
+  uv.lock
 )
 
 echo "backup_mode=$([[ "$EXECUTE" -eq 1 ]] && echo execute || echo dry-run)"

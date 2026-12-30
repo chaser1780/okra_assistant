@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import sys
 import unittest
 from pathlib import Path
@@ -29,8 +28,7 @@ from run_skill_curator import run_curator as run_skill_curator
 from update_adaptive_policies import run_updater as run_policy_updater
 
 
-def _load_repo_json(relative: str) -> dict:
-    return json.loads((PROJECT_ROOT / relative).read_text(encoding="utf-8"))
+from layered_fixture_helpers import FUND_CODES, write_synthetic_inputs
 
 
 class RefactorReviewMarkdownTests(unittest.TestCase):
@@ -40,33 +38,18 @@ class RefactorReviewMarkdownTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.agent.cleanup()
 
-    def copy_real_inputs(self) -> None:
-        for relative in (
-            f"db/validated_advice/{REPORT_DATE}.json",
-            "db/portfolio_state/current.json",
-            f"db/portfolio_state/snapshots/{REPORT_DATE}.json",
-            f"db/llm_context/{REPORT_DATE}.json",
-            f"db/evidence_index/{REPORT_DATE}.json",
-            "db/long_memory/exports/all_memory.json",
-        ):
-            self.agent.write_json(relative, _load_repo_json(relative))
-
     def build_ready_artifacts(self) -> None:
-        self.copy_real_inputs()
+        write_synthetic_inputs(self.agent)
         run_action_ticket_builder(self.agent.root, REPORT_DATE, generated_at=TICKET_GENERATED_AT)
         run_retrieval_pack_builder(self.agent.root, REPORT_DATE, generated_at=PACK_GENERATED_AT)
         run_debate_graph(self.agent.root, REPORT_DATE, generated_at=DEBATE_GENERATED_AT)
 
-    def add_real_outcome_inputs(self) -> None:
-        for relative in (
-            f"raw/quotes/{REPORT_DATE}.json",
-            "raw/quotes/2026-05-23.json",
-            "config/benchmark_mappings.json",
-        ):
-            self.agent.write_json(relative, _load_repo_json(relative))
-        benchmark_dir = PROJECT_ROOT / "db" / "benchmark_history"
-        for path in benchmark_dir.glob("*.json"):
-            self.agent.write_json(f"db/benchmark_history/{path.name}", _load_repo_json(f"db/benchmark_history/{path.name}"))
+    def add_outcome_inputs(self) -> None:
+        for day, value in ((REPORT_DATE, 1.0), ("2026-05-23", 1.02)):
+            self.agent.write_json(f"raw/quotes/{day}.json", {
+                "report_date": day,
+                "funds": [{"code": code, "nav": value, "as_of_date": day} for code in FUND_CODES],
+            })
 
     def test_ready_review_markdown_chains_shadow_artifacts(self) -> None:
         self.build_ready_artifacts()
@@ -89,7 +72,7 @@ class RefactorReviewMarkdownTests(unittest.TestCase):
 
     def test_review_includes_outcome_event_status_when_available(self) -> None:
         self.build_ready_artifacts()
-        self.add_real_outcome_inputs()
+        self.add_outcome_inputs()
         run_outcome_builder(self.agent.root, REPORT_DATE, "T+1", generated_at="2026-05-23T23:30:00+08:00")
         run_policy_updater(self.agent.root, REPORT_DATE, ["T+1"], generated_at="2026-05-23T23:45:00+08:00")
         run_skill_curator(self.agent.root, generated_at="2026-05-24T00:10:00+08:00")
@@ -108,7 +91,7 @@ class RefactorReviewMarkdownTests(unittest.TestCase):
         self.assertIn("T+1:", markdown)
 
     def test_partial_review_renders_missing_shadow_artifacts_without_exception(self) -> None:
-        self.agent.write_json(f"db/validated_advice/{REPORT_DATE}.json", _load_repo_json(f"db/validated_advice/{REPORT_DATE}.json"))
+        write_synthetic_inputs(self.agent)
 
         path, markdown = run_renderer(self.agent.root, REPORT_DATE, generated_at=REVIEW_GENERATED_AT)
 
@@ -120,7 +103,7 @@ class RefactorReviewMarkdownTests(unittest.TestCase):
         self.assertIn("- action_tickets: not_run (missing artifact)", markdown)
 
     def test_invalid_json_artifact_renders_failed_state_without_exception(self) -> None:
-        self.agent.write_json(f"db/validated_advice/{REPORT_DATE}.json", _load_repo_json(f"db/validated_advice/{REPORT_DATE}.json"))
+        write_synthetic_inputs(self.agent)
         self.agent.write_text(f"db/action_tickets/{REPORT_DATE}.json", "{bad json")
 
         path, markdown = run_renderer(self.agent.root, REPORT_DATE, generated_at=REVIEW_GENERATED_AT)

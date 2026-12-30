@@ -222,6 +222,157 @@ def write_plan_snapshot(agent_home: Path, plan: RetentionPlan, plan_path: str | 
     return path
 
 
+def _build_daily_log_archive_plan(
+    agent_home: Path,
+    config: dict[str, Any],
+    *,
+    as_of: date,
+) -> RetentionPlan:
+    normal_logs = next(
+        (dict(rule) for rule in config.get("rules", []) if rule.get("name") == "logs_normal"),
+        None,
+    )
+    if not normal_logs or not normal_logs.get("enabled", True):
+        return RetentionPlan(str(agent_home.resolve()), as_of.isoformat(), False, [], [], [])
+
+    normal_logs.update(
+        {
+            "path": "logs/desktop",
+            "pattern": "*.log",
+            "action": "archive",
+            "exclude_keywords": list(
+                {
+                    str(keyword).lower()
+                    for keyword in [*normal_logs.get("exclude_keywords", []), "err", "error", "failed", "failure", "exception", "traceback", "llm", "provider", "preflight"]
+                }
+            ),
+        }
+    )
+    restricted_config = {
+        "archive_root": config.get("archive_root", "backups/retention"),
+        "protected_paths": config.get("protected_paths", DEFAULT_PROTECTED_PATHS),
+        "rules": [normal_logs],
+    }
+    plan = build_retention_plan(agent_home, restricted_config, as_of=as_of, dry_run=False)
+    grouped: list[RetentionItem] = []
+    for item in plan.items:
+        archive_day = item.date or (item.modified_at or as_of.isoformat())[:10]
+        grouped.append(
+            RetentionItem(
+                rule=item.rule,
+                action=item.action,
+                path=item.path,
+                archive_path=f"backups/retention/logs_normal/{archive_day}.zip",
+                size_bytes=item.size_bytes,
+                reason=item.reason,
+                date=item.date,
+                modified_at=item.modified_at,
+            )
+        )
+    return RetentionPlan(plan.agent_home, plan.as_of, plan.dry_run, grouped, plan.skipped, plan.protected_violations)
+
+
+def apply_daily_log_archive_plan(agent_home: Path, plan: RetentionPlan) -> list[str]:
+    root = agent_home.resolve()
+    desktop_logs = _resolve_inside_root(root, "logs/desktop")
+    archive_root = _resolve_inside_root(root, "backups/retention")
+    protected_paths = [_resolve_inside_root(root, path) for path in DEFAULT_PROTECTED_PATHS]
+    applied: list[str] = []
+
+    if Path(plan.agent_home).resolve() != root or plan.protected_violations:
+        raise RuntimeError("Refusing to apply daily log archive plan with an invalid home or protected path violation.")
+    for item in plan.items:
+        source = _resolve_inside_root(root, item.path)
+        archive_path = _resolve_inside_root(root, item.archive_path or "")
+        if (
+            item.rule != "logs_normal"
+            or item.action != "archive"
+            or source.suffix.lower() != ".log"
+            or not _is_under(source, desktop_logs)
+            or not _is_under(archive_path, archive_root)
+            or _is_under_any(source, protected_paths)
+            or any(word in str(source).lower() for word in (".err.", "error", "failed", "failure", "exception", "traceback", "llm", "provider", "preflight"))
+        ):
+            raise RuntimeError(f"Refusing to apply out-of-scope daily retention item: {item.path}")
+        _append_to_archive(source, archive_path, desktop_logs)
+        _remove_path(source)
+        applied.append(item.path)
+    return applied
+
+
+def _append_to_archive(path: Path, archive_path: Path, base: Path) -> None:
+    """Append one ordinary log while keeping a single archive per log date."""
+    archive_path.parent.mkdir(parents=True, exist_ok=True)
+    arcname = str(path.resolve().relative_to(base.resolve())).replace("\\", "/")
+    with zipfile.ZipFile(archive_path, "a", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.write(path, arcname=arcname)
+
+
+def run_daily_maintenance(
+    agent_home: Path,
+    *,
+    as_of: date | None = None,
+) -> dict[str, Any]:
+    root = agent_home.resolve()
+    config = load_retention_config(root)
+    run_date = as_of or _parse_date(today_shanghai()) or date.today()
+    report_path = Path("reports/maintenance") / f"retention_{run_date.isoformat()}.md"
+    plan_path = report_path.with_suffix(".plan.json")
+    state_path = root / "reports" / "maintenance" / "retention_daily_state.json"
+    if state_path.exists():
+        try:
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            state = {}
+        if state.get("last_completed_date") == run_date.isoformat():
+            return {"status": "already_completed", "as_of": run_date.isoformat(), "report": str(report_path).replace("\\", "/")}
+
+    full_plan = build_retention_plan(root, config, as_of=run_date, dry_run=True)
+    saved_plan = write_plan_snapshot(root, full_plan, plan_path)
+    auto_plan = _build_daily_log_archive_plan(root, config, as_of=run_date)
+    execution: dict[str, Any] = {"status": "ok", "applied_paths": [], "error": ""}
+    try:
+        execution["applied_paths"] = apply_daily_log_archive_plan(root, auto_plan)
+    except Exception as exc:
+        execution.update(status="error", error=str(exc))
+
+    report = render_markdown_report(
+        full_plan,
+        config,
+        plan_path=str(plan_path).replace("\\", "/"),
+    )
+    report += "\n## Daily Automation\n\n"
+    report += f"- Ordinary desktop logs archived: `{len(execution['applied_paths'])}`\n"
+    report += "- Automatic scope: `logs/desktop/*.log` under `logs_normal`; all other planned actions remain dry-run.\n"
+    report += f"- Execution status: `{execution['status']}`\n"
+    if execution["error"]:
+        report += f"- Error: `{execution['error']}`\n"
+    written_report = write_markdown_report(root, full_plan, config, report_path, plan_path=str(plan_path))
+    written_report.write_text(report, encoding="utf-8")
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(
+        json.dumps(
+            {
+                "last_completed_date": run_date.isoformat(),
+                "completed_at": timestamp_now(),
+                "report": _relative(root, written_report),
+                "plan": _relative(root, saved_plan),
+                "auto_archive": execution,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return {
+        "status": execution["status"],
+        "as_of": run_date.isoformat(),
+        "report": _relative(root, written_report),
+        "plan": _relative(root, saved_plan),
+        "auto_archive": execution,
+    }
+
+
 def load_plan_snapshot(agent_home: Path, plan_path: str | Path) -> RetentionPlan:
     root = agent_home.resolve()
     path = _resolve_inside_root(root, plan_path)
@@ -601,6 +752,7 @@ def main() -> int:
     parser.add_argument("--as-of", default=None, help="Date used for age checks, YYYY-MM-DD.")
     parser.add_argument("--dry-run", action="store_true", help="Plan only. This is the default unless --apply is passed.")
     parser.add_argument("--apply", action="store_true", help="Execute the planned archive/delete operations.")
+    parser.add_argument("--daily-maintenance", action="store_true", help="Write the daily review plan and archive only approved ordinary desktop logs.")
     parser.add_argument("--apply-plan", default=None, help="Apply a previously reviewed JSON plan snapshot instead of rebuilding a fresh plan.")
     parser.add_argument("--assert-protected", action="store_true", help="Fail if any protected path is selected by rules.")
     parser.add_argument("--json", action="store_true", help="Print machine-readable JSON.")
@@ -622,6 +774,10 @@ def main() -> int:
 
     agent_home = resolve_agent_home(args.agent_home)
     config = load_retention_config(agent_home)
+    if args.daily_maintenance:
+        result = run_daily_maintenance(agent_home, as_of=_parse_date(args.as_of) if args.as_of else None)
+        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else f"daily maintenance: {result['status']} report={result['report']}")
+        return 0 if result["status"] in {"ok", "already_completed"} else 1
     if args.apply_plan:
         plan = load_plan_snapshot(agent_home, args.apply_plan)
     else:

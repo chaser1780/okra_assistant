@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 export type DesktopMode = "local" | "remote";
 
 export type DesktopRuntimeConfig = {
+  version: string;
   mode: DesktopMode;
   apiBase: string;
   diagnosticApiBase: string;
@@ -41,6 +42,7 @@ export function buildDesktopRuntimeConfig(): DesktopRuntimeConfig {
   const configuredBase = normalizedBase(import.meta.env.VITE_OKRA_API_BASE);
   const apiBase = configuredBase || (mode === "local" ? LOCAL_API_BASE : "");
   return {
+    version: "Web 开发模式",
     mode,
     apiBase,
     diagnosticApiBase: sanitizeApiBase(apiBase),
@@ -58,6 +60,7 @@ export function getDesktopRuntimeConfig(): Promise<DesktopRuntimeConfig> {
         const mode: DesktopMode = runtime.mode === "remote" ? "remote" : "local";
         const apiBase = normalizedBase(runtime.apiBase);
         return {
+          version: String(runtime.version || "桌面版本未知"),
           mode,
           apiBase,
           diagnosticApiBase: sanitizeApiBase(runtime.diagnosticApiBase || apiBase),

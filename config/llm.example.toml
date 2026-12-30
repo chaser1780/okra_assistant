@@ -1,0 +1,14 @@
+model_provider = "OpenAI"
+model = "your-model"
+review_model = "your-model"
+model_reasoning_effort = "xhigh"
+disable_response_storage = true
+network_access = "enabled"
+preferred_auth_method = "apikey"
+api_key_env = "OPENAI_API_KEY"
+
+[model_providers.OpenAI]
+name = "OpenAI"
+base_url = "https://api.example.invalid/v1"
+wire_api = "responses"
+requires_openai_auth = true

@@ -20,7 +20,6 @@ from pathlib import Path
 from threading import local
 
 import requests
-import win32crypt
 from bs4 import BeautifulSoup
 
 from common import dump_json, ensure_layout, load_llm_config, load_portfolio, load_settings, load_watchlist, news_path, news_query_plan_path, resolve_agent_home, resolve_date, timestamp_now
@@ -33,7 +32,7 @@ from news.repository import build_news_repository_payload
 from news.providers.rss import fetch_rss_news as fetch_configured_rss_news, parse_rss_datetime as parse_configured_rss_datetime, parse_rss_feed as parse_configured_rss_feed
 from news.providers.regulatory import fetch_regulatory_news as fetch_configured_regulatory_news
 from news.providers.eastmoney import fetch_query_news as fetch_configured_eastmoney_query_news, search_jsonp as fetch_configured_eastmoney_search_jsonp
-from news.providers.openai_web_search import fetch_web_search_news as fetch_configured_openai_web_search_news, select_queries as select_configured_openai_web_search_queries, tool_candidates as configured_openai_web_search_tool_candidates
+from news.providers.openai_web_search import fetch_web_search_news as fetch_configured_openai_web_search_news
 from news.provider_runtime import NewsProviderRuntime
 from news_evidence_guard import canonical_citation_url, extract_web_search_citation_urls, timestamp_not_after_cutoff
 from provider_adapters import build_source_health_item, normalize_provider_item, resolve_provider_chain
@@ -73,6 +72,7 @@ enrich_news_item = lambda item, *, query_type="", matched_keywords=None: news_no
     classifier_version=CLASSIFIER_VERSION,
 )
 rule_classify_news_item = lambda item: news_classifier.rule_classify_news_item(item, classifier_version=CLASSIFIER_VERSION)
+infer_impact = news_classifier.infer_impact
 build_news_classification_prompts = news_classifier.build_classification_prompts
 NEWS_CLASSIFICATION_SCHEMA = news_classifier.NEWS_CLASSIFICATION_SCHEMA
 
@@ -476,12 +476,20 @@ def cookie_has_required_tokens(platform: str, cookie_value: str) -> bool:
     return bool(pairs)
 
 
+def _decrypt_with_win32crypt(blob: bytes) -> bytes:
+    try:
+        import win32crypt
+    except ImportError as exc:
+        raise RuntimeError("浏览器 Cookie 解密需要 Windows pywin32；已关闭 Cookie 功能时不会加载该依赖。") from exc
+    return win32crypt.CryptUnprotectData(blob, None, None, None, 0)[1]
+
+
 def chrome_master_key(local_state_path: Path) -> bytes:
     payload = json.loads(local_state_path.read_text(encoding="utf-8"))
     encrypted_key = base64.b64decode(payload["os_crypt"]["encrypted_key"])
     if encrypted_key.startswith(b"DPAPI"):
         encrypted_key = encrypted_key[5:]
-    return win32crypt.CryptUnprotectData(encrypted_key, None, None, None, 0)[1]
+    return _decrypt_with_win32crypt(encrypted_key)
 
 
 def decrypt_cookie_with_powershell(key: bytes, encrypted_value: bytes) -> str:
@@ -526,7 +534,7 @@ def decrypt_cookie_value(master_key: bytes, encrypted_value: bytes, value: str) 
     blob = bytes(encrypted_value)
     if blob.startswith(b"v10") or blob.startswith(b"v11"):
         return decrypt_cookie_with_powershell(master_key, blob)
-    return win32crypt.CryptUnprotectData(blob, None, None, None, 0)[1].decode("utf-8", errors="replace")
+    return _decrypt_with_win32crypt(blob).decode("utf-8", errors="replace")
 
 
 def copy_cookie_db(src: Path, dst: Path) -> str:
@@ -1288,15 +1296,6 @@ def fetch_eastmoney_query_news(settings: dict, report_date: str, query_plan: dic
         dedupe_items=dedupe_news_items,
         build_health=build_source_health_item,
     )
-
-
-def _openai_web_search_queries(settings: dict, query_plan: dict) -> list[dict]:
-    provider_settings = settings.get("providers", {}).get("openai_web_search_news", {}) or {}
-    return select_configured_openai_web_search_queries(provider_settings, query_plan)
-
-
-def _openai_web_search_tool_candidates(provider_settings: dict) -> list[str]:
-    return configured_openai_web_search_tool_candidates(provider_settings)
 
 
 def build_openai_web_search_prompt(queries: list[dict], report_date: str, *, results_per_query: int, freshness_days: int) -> str:

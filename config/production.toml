@@ -11,8 +11,6 @@ legacy_validator_chain_enabled = false
 promoted_rollout_approved = true
 promoted_guardrails = "scripts/promoted_advice_guardrails.py"
 completion_audit = "scripts/audit_phase8_completion.py"
-stability_observation = "scripts/run_promoted_stability_observation.py"
-stability_observation_label = "phase8_promoted_official_2026_05_11_14_18_20_22"
 stable_observation_dates = [
   "2026-05-11",
   "2026-05-14",

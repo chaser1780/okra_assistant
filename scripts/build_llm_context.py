@@ -330,11 +330,12 @@ def build_constraints(portfolio: dict, strategy: dict) -> dict:
         "fixed_hold_rule": "华泰保兴尊睿6个月持有期债券A保持不动。",
         "cash_hub_rule": "兴业中证同业存单AAA指数7天持有期是资金存储仓，需要保留底仓。",
         "execution_rule": "允许清仓，允许换基，最低持仓为0。",
-        "allocation_targets_pct": allocation_plan.get("targets_pct", {}),
         "allocation_current_pct": allocation_plan.get("current_pct", {}),
-        "allocation_drift_pct": allocation_plan.get("drift_pct", {}),
-        "rebalance_band_pct": allocation_plan.get("rebalance_band_pct", 5.0),
-        "rebalance_needed": bool(allocation_plan.get("rebalance_needed", False)),
+        "allocation_static_targets_retired": True,
+        "concentration_limits": {
+            "max_single_theme_family_pct": allocation_plan.get("max_single_theme_family_pct"),
+            "max_high_volatility_theme_pct": allocation_plan.get("max_high_volatility_theme_pct"),
+        },
         "rebalance_suggestions": allocation_plan.get("rebalance_suggestions", []),
     }
 
@@ -516,10 +517,24 @@ def sentiment_snapshot_evidence(fund: PortfolioFund, quote: QuoteSnapshot, proxy
     positive = sum(1 for item in news_items if str(item.get("impact", "")).lower() == "positive")
     negative = sum(1 for item in news_items if str(item.get("impact", "")).lower() == "negative")
     virality = max((float(item.get("virality_score", 0.0) or 0.0) for item in news_items), default=0.0)
-    proxy_change = float(proxy.get("change_pct", 0.0) or 0.0)
-    estimate_change = float(estimate.get("estimate_change_pct", 0.0) or 0.0)
-    quote_change = float(quote.get("day_change_pct", 0.0) or 0.0)
-    sentiment = max(-1.0, min(1.0, (positive - negative) * 0.2 + proxy_change * 0.08 + estimate_change * 0.05))
+    def optional_float(value: object) -> float | None:
+        if value in (None, ""):
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    proxy_change = optional_float(proxy.get("change_pct"))
+    estimate_change = optional_float(estimate.get("estimate_change_pct"))
+    quote_change = quote.get("day_change_pct")
+    quote_change_text = f"{float(quote_change):.2f}" if quote_change not in (None, "") else "unavailable"
+    sentiment = (positive - negative) * 0.2
+    if proxy_change is not None:
+        sentiment += proxy_change * 0.08
+    if estimate_change is not None:
+        sentiment += estimate_change * 0.05
+    sentiment = max(-1.0, min(1.0, sentiment))
     crowding_signal = "crowded" if virality >= 0.7 and sentiment > 0.2 else ("capitulation" if virality >= 0.7 and sentiment < -0.2 else "neutral")
     as_of = str(proxy.get("trade_date", "") or estimate.get("estimate_date", "") or quote.get("as_of_date", ""))
     return {
@@ -535,9 +550,13 @@ def sentiment_snapshot_evidence(fund: PortfolioFund, quote: QuoteSnapshot, proxy
         "source_title": f"{fund.get('fund_name', fund['fund_code'])} sentiment snapshot",
         "as_of": as_of,
         "retrieved_at": timestamp_now(),
-        "freshness_status": "fresh" if not proxy.get("stale") and not estimate.get("stale") else "mixed",
-        "stale": bool(proxy.get("stale", False) and estimate.get("stale", False)),
-        "summary": f"Derived crowd sentiment from proxy={proxy_change:.2f}, estimate={estimate_change:.2f}, quote={quote_change:.2f}, news_count={news_count}",
+        "freshness_status": (
+            "unavailable"
+            if proxy_change is None and estimate_change is None
+            else "fresh" if not proxy.get("stale") and not estimate.get("stale") else "mixed"
+        ),
+        "stale": bool((proxy_change is None or proxy.get("stale", False)) and (estimate_change is None or estimate.get("stale", False))),
+        "summary": f"Derived crowd sentiment from proxy={proxy_change if proxy_change is not None else 'unavailable'}, estimate={estimate_change if estimate_change is not None else 'unavailable'}, quote={quote_change_text}, news_count={news_count}",
         "confidence": 0.58 if news_count else 0.42,
         "sentiment_score": sentiment,
         "novelty_score": min(1.0, news_count / 4.0),
@@ -551,7 +570,7 @@ def sentiment_snapshot_evidence(fund: PortfolioFund, quote: QuoteSnapshot, proxy
             "negative_count": negative,
             "proxy_change_pct": proxy_change,
             "estimate_change_pct": estimate_change,
-            "quote_day_change_pct": quote_change,
+            "quote_day_change_pct": float(quote_change) if quote_change not in (None, "") else None,
             "sentiment_score": sentiment,
         },
         "raw_payload": {},

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from datetime import date, datetime
 from pathlib import Path
 
@@ -22,7 +21,6 @@ from ui_tasks import (
     should_autorun_intraday_on_boot,
     should_refresh_realtime_on_boot,
     should_resume_intraday,
-    should_resume_nightly,
 )
 
 try:
@@ -306,26 +304,6 @@ def collect_replay_experiment_summaries(home: Path, limit: int = 8) -> list[dict
     return items
 
 
-def historical_operating_metrics(home: Path, lookback_days: int = 90) -> dict:
-    dates = collect_dates(home)[:lookback_days]
-    if not dates:
-        return {"sample_days": 0, "fallback_days": 0, "stale_days": 0}
-    fallback_days = 0
-    stale_days = 0
-    for report_date in dates:
-        llm_raw = read_json(home / "db" / "llm_raw" / f"{report_date}.json", {})
-        if llm_raw.get("mode") == "committee_fallback":
-            fallback_days += 1
-        realtime = read_json(home / "db" / "realtime_monitor" / f"{report_date}.json", {})
-        if any(item.get("stale") for item in realtime.get("items", []) or []):
-            stale_days += 1
-    return {
-        "sample_days": len(dates),
-        "fallback_days": fallback_days,
-        "stale_days": stale_days,
-    }
-
-
 def today_str() -> str:
     return date.today().isoformat()
 
@@ -372,7 +350,6 @@ def load_state(home: Path, selected: str | None = None) -> dict:
         "live_realtime": live_realtime_payload,
         "live_realtime_date": live_realtime_date,
         "aggregate": read_json(home / "db" / "agent_outputs" / selected / "aggregate.json", {}),
-        "llm_context": read_json(home / "db" / "llm_context" / f"{selected}.json", {}),
         "llm_raw": read_json(home / "db" / "llm_raw" / f"{selected}.json", {}),
         "review_result": read_json(home / "db" / "review_results" / f"{selected}_T0.json", {}),
         "review_results_for_date": load_review_results_for_date(home, selected),
@@ -411,35 +388,6 @@ def load_state(home: Path, selected: str | None = None) -> dict:
         "today_intraday_manifest": latest_manifest(home, "daily_pipeline", today, mode="intraday"),
         "today_nightly_manifest": latest_manifest(home, "daily_pipeline", today, mode="nightly"),
         "today_realtime_manifest": latest_manifest(home, "realtime_monitor", today, mode="realtime"),
-    }
-
-
-def summarize_state(state: dict) -> dict:
-    validated, aggregate = state["validated"], state["aggregate"]
-    failed_agents = normalize_failed_agents(aggregate.get("failed_agents", []) or [])
-    llm_raw = state.get("llm_raw", {})
-    advice_mode = llm_raw.get("mode", "")
-    return {
-        "selected_date": state["selected_date"],
-        "portfolio_name": state["portfolio"].get("portfolio_name", ""),
-        "portfolio_date": state.get("portfolio_date", ""),
-        "market_regime": validated.get("market_view", {}).get("regime", ""),
-        "all_agents_ok": bool(aggregate.get("all_agents_ok", False)),
-        "failed_agents": failed_agents,
-        "failed_agent_names": [item.get("agent_name", "") for item in failed_agents if item.get("agent_name")],
-        "transport_name": llm_raw.get("transport_name", ""),
-        "advice_mode": advice_mode,
-        "decision_source": llm_raw.get("decision_source", ""),
-        "narrative_mode": llm_raw.get("narrative_mode", ""),
-        "advice_is_fallback": advice_mode == "committee_fallback",
-        "advice_is_mock": bool(llm_raw.get("is_mock") or advice_mode in {"mock", "action_debate_mock"}),
-        "aggregate_degraded_ok": bool(aggregate.get("degraded_ok", False)),
-        "preflight_status": state.get("preflight", {}).get("status", ""),
-        "review_available": bool(state.get("review_results_for_date") or state.get("review_report")),
-        "learning_cycle_available": bool(state.get("learning_cycle") or state.get("learning_report")),
-        "recommendation_delta": state.get("recommendation_delta", {}),
-        "source_health": state.get("source_health", {}),
-        "evaluation_snapshot": state.get("evaluation_snapshot", {}),
     }
 
 
@@ -529,32 +477,9 @@ def build_dashboard_alerts(state: dict) -> list[str]:
     return alerts
 
 
-def build_plain_language_summary(summary: dict, validated: dict, exposure: dict | None, alerts: list[str]) -> list[str]:
-    actions = validated.get("tactical_actions", []) or []
-    if actions:
-        top_action = actions[0]
-        action_text = f"今天最重要的动作是 {top_action.get('fund_name')}：{top_action.get('validated_action')} {money(top_action.get('validated_amount', 0))}。"
-    else:
-        action_text = "今天没有需要立刻执行的战术动作，主要以观察和按规则定投为主。"
-    market_text = f"今天市场整体判断是：{validated.get('market_view', {}).get('summary', '暂无明确判断')}。"
-    risk_text = alerts[0] if alerts else (
-        f"当前组合最大的暴露点是 {exposure['largest_style_group']['name']} {exposure['largest_style_group']['weight_pct']}%。"
-        if exposure and exposure.get("largest_style_group")
-        else "当前没有额外高优先风险提醒。"
-    )
-    return [market_text, action_text, risk_text]
-
-
 def money(v) -> str:
     try:
         return f"{float(v):,.2f} 元"
-    except Exception:
-        return "—"
-
-
-def pct(v, digits=2) -> str:
-    try:
-        return f"{float(v):.{digits}f}%"
     except Exception:
         return "—"
 
@@ -564,13 +489,6 @@ def num(v, digits=4) -> str:
         return f"{float(v):.{digits}f}"
     except Exception:
         return "—"
-
-
-def open_path(path: Path) -> None:
-    try:
-        os.startfile(str(path))
-    except AttributeError:
-        subprocess.Popen(["xdg-open", str(path)])
 
 
 def format_timestamp(value) -> str:
@@ -598,327 +516,16 @@ def build_auto_realtime_status_text(last_generated_at: str, next_run_at: datetim
     return " | ".join(parts)
 
 
-def build_realtime_detail_text(item: dict) -> str:
-    return (
-        f"基金代码：{item.get('fund_code')}\n"
-        f"基金名称：{item.get('fund_name')}\n"
-        f"角色：{item.get('role', '暂无')}\n"
-        f"风格分组：{item.get('style_group', '暂无')}\n"
-        f"估算模式：{item.get('mode', '暂无')}\n"
-        f"模式说明：{item.get('reason', '暂无')}\n"
-        f"置信度：{num(item.get('confidence'), 2)}\n\n"
-        f"份额与净值：\n"
-        f"持有份额：{num(item.get('holding_units'), 6)}\n"
-        f"份额来源：{item.get('unit_source', '暂无')}\n"
-        f"份额置信度：{num(item.get('unit_confidence'), 2)}\n"
-        f"官方净值：{num(item.get('official_nav'), 6)}\n"
-        f"官方净值日期：{item.get('official_nav_date', '暂无')}\n"
-        f"官方净值时效：{item.get('official_nav_freshness_label', '暂无')}\n"
-        f"有效净值：{num(item.get('effective_nav'), 6)}\n\n"
-        f"涨跌与收益：\n"
-        f"估值涨跌：{pct(item.get('estimate_change_pct'), 2)}\n"
-        f"估值时效：{item.get('estimate_freshness_label', '暂无')}\n"
-        f"估值策略允许：{'是' if item.get('estimate_policy_allowed', False) else '否'}\n"
-        f"代理涨跌：{pct(item.get('proxy_change_pct'), 2)}\n"
-        f"代理时效：{item.get('proxy_freshness_label', '暂无')}\n"
-        f"代理策略允许：{'是' if item.get('proxy_policy_allowed', False) else '否'}\n"
-        f"采用涨跌：{pct(item.get('effective_change_pct'), 2)}\n"
-        f"今日估算收益：{money(item.get('estimated_intraday_pnl_amount', 0))}\n"
-        f"今日估算收益率：{pct(item.get('estimated_intraday_pnl_pct', 0), 4)}\n"
-        f"估算持仓市值：{money(item.get('estimated_position_value', 0))}\n"
-        f"估算总盈亏：{money(item.get('estimated_total_pnl_amount', 0))}\n"
-        f"估算总收益率：{pct(item.get('estimated_total_return_pct', 0), 2)}\n\n"
-        f"时间信息：\n"
-        f"估值时间：{item.get('estimate_time', '暂无')}\n"
-        f"代理时间：{item.get('proxy_time', '暂无')}\n"
-        f"估值跨日状态：{'是' if item.get('stale', False) else '否'}"
-    )
 
 
-def build_review_summary_text(selected_date: str, review_batches: list[dict], memory: dict, operating_metrics: dict | None = None) -> str:
-    def history_totals(items: list[dict]) -> dict:
-        return {
-            "supportive": sum(entry.get("summary", {}).get("supportive", 0) for entry in items),
-            "adverse": sum(entry.get("summary", {}).get("adverse", 0) for entry in items),
-            "missed_upside": sum(entry.get("summary", {}).get("missed_upside", 0) for entry in items),
-        }
-
-    def diagnostic_totals(items: list[dict]) -> dict[str, int]:
-        totals: dict[str, int] = {}
-        for entry in items:
-            for label, count in (entry.get("diagnostic_summary", {}) or {}).items():
-                totals[label] = totals.get(label, 0) + int(count or 0)
-        return totals
-
-    summary = {
-        "supportive": sum(item.get("summary", {}).get("supportive", 0) for item in review_batches),
-        "adverse": sum(item.get("summary", {}).get("adverse", 0) for item in review_batches),
-        "missed_upside": sum(item.get("summary", {}).get("missed_upside", 0) for item in review_batches),
-        "unknown": sum(item.get("summary", {}).get("unknown", 0) for item in review_batches),
-    }
-    advice_batches = [item for item in review_batches if item.get("source", "advice") == "advice"]
-    execution_batches = [item for item in review_batches if item.get("source") == "execution"]
-    history = memory.get("review_history", [])
-    advice_history = [item for item in history if item.get("source", "advice") == "advice"]
-    execution_history = [item for item in history if item.get("source") == "execution"]
-    advice_30 = history_totals(advice_history[-30:])
-    advice_90 = history_totals(advice_history[-90:])
-    diagnostics = diagnostic_totals(review_batches)
-    top_diagnostics = sorted(diagnostics.items(), key=lambda item: (-item[1], item[0]))[:5]
-    operating_metrics = operating_metrics or {"sample_days": 0, "fallback_days": 0, "stale_days": 0}
-    diagnostic_lines = [f"- {label}={count}" for label, count in top_diagnostics] or ["- 暂无"]
-    batch_lines = [
-        f"- {('建议层' if item.get('source', 'advice') == 'advice' else '执行层')} {'T0' if int(item.get('horizon', 0)) == 0 else 'T+' + str(int(item.get('horizon', 0)))} | base={item.get('base_date')}"
-        for item in review_batches
-    ] or ["- 暂无"]
-    text_lines = [
-        f"复盘日期：{selected_date}",
-        f"复盘批次数：{len(review_batches)}",
-        f"建议层批次：{len(advice_batches)}",
-        f"执行层批次：{len(execution_batches)}",
-        f"supportive：{summary.get('supportive', 0)}",
-        f"adverse：{summary.get('adverse', 0)}",
-        f"missed_upside：{summary.get('missed_upside', 0)}",
-        f"unknown：{summary.get('unknown', 0)}",
-        "",
-        "历史绩效面板：",
-        f"- 最近30条建议层 supportive={advice_30['supportive']} | adverse={advice_30['adverse']} | missed={advice_30['missed_upside']}",
-        f"- 最近90条建议层 supportive={advice_90['supportive']} | adverse={advice_90['adverse']} | missed={advice_90['missed_upside']}",
-        f"- 累计执行层复盘记录：{len(execution_history)}",
-        f"- 最近{operating_metrics.get('sample_days', 0)}天 fallback 天数：{operating_metrics.get('fallback_days', 0)}",
-        f"- 最近{operating_metrics.get('sample_days', 0)}天 stale 实时快照天数：{operating_metrics.get('stale_days', 0)}",
-        "",
-        "高频诊断标签：",
-        *diagnostic_lines,
-        "",
-        "当日批次：",
-        *batch_lines,
-        "",
-        "最新 lessons：",
-        *[f"- {x.get('text', '')}" for x in (memory.get("lessons", [])[-5:] or [{"text": "暂无"}])],
-        "",
-        "最新 bias adjustments：",
-        *[
-            f"- [{x.get('scope')}] {x.get('target')}：{x.get('adjustment')}"
-            for x in (memory.get("bias_adjustments", [])[-5:] or [{"scope": "", "target": "", "adjustment": "暂无"}])
-        ],
-        "",
-        "最新 agent feedback：",
-        *[f"- {x.get('agent_name')}：{x.get('bias')}" for x in (memory.get("agent_feedback", [])[-5:] or [{"agent_name": "", "bias": "暂无"}])],
-    ]
-    return "\n".join(text_lines)
 
 
-def build_fund_detail_text(item: dict, realtime_item: dict | None, review_item: dict | None, aggregate: dict | None = None) -> str:
-    from decision_support import summarize_fund_agent_signals, summarize_fund_stage_signals
-
-    agent_summary = summarize_fund_agent_signals(aggregate or {}, item.get("fund_code", ""))
-    stage_summary = summarize_fund_stage_signals(aggregate or {}, item.get("fund_code", ""))
-    text = (
-        f"基金代码：{item.get('fund_code')}\n"
-        f"基金名称：{item.get('fund_name')}\n"
-        f"建议编号：{item.get('suggestion_id', '暂无')}\n"
-        f"所属分组：{item.get('_section')}\n"
-        f"校验后动作：{item.get('validated_action')}\n"
-        f"校验后金额：{money(item.get('validated_amount', 0))}\n"
-        f"执行状态：{item.get('execution_status', 'pending')}\n"
-        f"已执行金额：{money(item.get('executed_amount', 0))}\n"
-        f"模型原动作：{item.get('model_action', '暂无')}\n"
-        f"置信度：{num(item.get('confidence'), 2)}\n\n"
-        f"可信度横幅：\n"
-        f"- 建议模式：{item.get('advice_mode', 'validated')}\n"
-        f"- 是否已绑定交易：{'是' if item.get('linked_trade_date') else '否'}\n"
-        f"- 最近交易日期：{item.get('linked_trade_date', '暂无')}\n\n"
-        f"核心判断：\n{item.get('thesis', '暂无')}\n\n"
-        f"依据：\n" + "\n".join(f"- {x}" for x in (item.get("evidence", []) or ["暂无"])) + "\n\n"
-        f"风险：\n" + "\n".join(f"- {x}" for x in (item.get("risks", []) or ["暂无"])) + "\n\n"
-        f"规则校验：\n" + "\n".join(f"- {x}" for x in (item.get("validation_notes", []) or ["暂无"])) + "\n\n"
-        f"参考智能体：\n" + "\n".join(f"- {x}" for x in (item.get("agent_support", []) or ["暂无"]))
-    )
-    text += (
-        f"\n\n委员会共识：\n"
-        f"- 支持智能体：{len(agent_summary.get('supporting_agents', []) or [])}\n"
-        f"- 谨慎/反对智能体：{len(agent_summary.get('caution_agents', []) or [])}\n"
-        f"- 中性智能体：{len(agent_summary.get('neutral_agents', []) or [])}\n"
-        f"- 是否存在分歧：{'是' if agent_summary.get('has_conflict') else '否'}"
-    )
-    if agent_summary.get("support_points"):
-        text += "\n- 支持要点：\n" + "\n".join(f"  - {x}" for x in agent_summary.get("support_points", [])[:4])
-    if agent_summary.get("caution_points"):
-        text += "\n- 谨慎要点：\n" + "\n".join(f"  - {x}" for x in agent_summary.get("caution_points", [])[:4])
-    stage_lines = []
-    for stage in ("analyst", "researcher", "manager"):
-        bucket = stage_summary.get(stage, {})
-        if not bucket:
-            continue
-        total = len(bucket.get("support", []) or []) + len(bucket.get("caution", []) or []) + len(bucket.get("neutral", []) or [])
-        if total <= 0:
-            continue
-        highlight = "；".join((bucket.get("highlights") or [])[:2])
-        detail = f"{stage} | 支持 {len(bucket.get('support', []) or [])} | 谨慎 {len(bucket.get('caution', []) or [])} | 中性 {len(bucket.get('neutral', []) or [])}"
-        if highlight:
-            detail += f" | {highlight}"
-        stage_lines.append(detail)
-    if stage_lines:
-        text += "\n\n研究链路：\n" + "\n".join(f"- {line}" for line in stage_lines)
-    if realtime_item:
-        text += (
-            f"\n\n实时收益参考：\n- 模式：{realtime_item.get('mode')}\n"
-            f"- 今日估算收益：{money(realtime_item.get('estimated_intraday_pnl_amount', 0))}\n"
-            f"- 今日估算涨跌：{pct(realtime_item.get('effective_change_pct'), 2)}\n"
-            f"- 说明：{realtime_item.get('reason')}"
-        )
-    if review_item:
-        review_return = review_item.get("evaluation_return_pct", review_item.get("review_day_change_pct"))
-        review_basis = review_item.get("evaluation_basis", "review_day_change")
-        text += (
-            f"\n\n复盘结果：\n- outcome：{review_item.get('outcome')}\n"
-            f"- diagnostic：{review_item.get('diagnostic_label', 'unknown')}\n"
-            f"- 评估口径：{review_basis}\n"
-            f"- 评估收益：{pct(review_return, 2)}\n"
-            f"- 当日真实涨跌：{pct(review_item.get('review_day_change_pct'), 2)}\n"
-            f"- 一周涨跌：{pct(review_item.get('review_week_change_pct'), 2)}"
-        )
-        if review_item.get("review_period_return_pct") is not None:
-            text += (
-                f"\n- 持有期收益：{pct(review_item.get('review_period_return_pct', 0), 2)}"
-                f" | {review_item.get('review_period_start_date', '暂无')} -> {review_item.get('review_period_end_date', '暂无')}"
-            )
-        if review_item.get("diagnostic_reason"):
-            text += f"\n- 诊断原因：{review_item.get('diagnostic_reason')}"
-    return text
 
 
-def build_agent_detail_text(name: str, agent: dict, aggregate: dict | None = None) -> str:
-    from decision_support import build_agent_stage_snapshot
-
-    out = agent.get("output", {})
-    stage_snapshot = build_agent_stage_snapshot(name, aggregate)
-    lines = [
-        f"智能体：{name}",
-        f"研究阶段：{stage_snapshot.get('label', '暂无')}",
-        f"职责：{stage_snapshot.get('description', '暂无')}",
-        f"状态：{agent.get('status', 'unknown')}",
-        f"置信度：{num(out.get('confidence'), 2)}",
-        f"证据强度：{out.get('evidence_strength', '暂无')}",
-        f"数据新鲜度：{out.get('data_freshness', '暂无')}",
-        f"上游输入：{'、'.join(stage_snapshot.get('depends_on', []) or []) or '无'}",
-        f"下游去向：{'、'.join(stage_snapshot.get('consumers', []) or []) or '无'}",
-        f"委员会核心：{'是' if stage_snapshot.get('is_committee_core') else '否'}",
-        "",
-        "摘要：",
-        out.get("summary", "暂无"),
-        "",
-        "关键点：",
-    ]
-    lines += [f"- {x}" for x in (out.get("key_points", []) or ["暂无"])]
-    lines += ["", "缺失信息："] + [f"- {x}" for x in (out.get("missing_info", []) or ["暂无"])]
-    lines += ["", "观察项："] + [f"- {x}" for x in (out.get("watchouts", []) or ["暂无"])]
-    if out.get("portfolio_view"):
-        pv = out["portfolio_view"]
-        lines += ["", "组合视角：", f"- regime：{pv.get('regime')}", f"- risk_bias：{pv.get('risk_bias')}"]
-    if out.get("fund_views"):
-        lines += ["", "基金视角："] + [f"- {x.get('fund_code')} | {x.get('action_bias')} | {x.get('thesis')}" for x in out.get("fund_views", [])[:8]]
-    return "\n".join(lines)
 
 
-def build_trade_preview_text(selected: dict | None, cash: dict | None, constraint: dict | None = None) -> str:
-    if not selected:
-        return "未找到该基金。"
-    constraint = constraint or {}
-    text = (
-        f"基金代码：{selected.get('fund_code')}\n"
-        f"基金名称：{selected.get('fund_name')}\n"
-        f"角色：{selected.get('role')}\n"
-        f"当前市值：{money(selected.get('current_value', 0))}\n"
-        f"持有盈亏：{money(selected.get('holding_pnl', 0))}\n"
-        f"持有收益率：{pct(selected.get('holding_return_pct', 0), 2)}\n"
-        f"持有份额：{num(selected.get('holding_units'), 6)}\n"
-        f"最近估值净值：{num(selected.get('last_valuation_nav'), 6)}\n"
-        f"份额来源：{selected.get('units_source', '暂无')}\n"
-        f"锁定金额：{money(constraint.get('locked_amount', 0))}\n"
-        f"当前可卖金额：{money(constraint.get('available_to_sell', selected.get('current_value', 0)))}\n"
-        f"最短持有天数：{constraint.get('min_hold_days', 0)}\n"
-        f"卖出到账时效：T+{constraint.get('redeem_settlement_days', 0)}\n"
-        f"申购确认时效：T+{constraint.get('purchase_confirm_days', 0)}\n"
-        f"净值确认时效：T+{constraint.get('nav_confirm_days', 0)}\n"
-        f"支持转换：{'是' if constraint.get('conversion_supported', False) else '否'}\n"
-        f"估算赎回费率：{pct(constraint.get('estimated_redeem_fee_rate', 0), 2)}"
-    )
-    if cash:
-        text += f"\n\n资金存储仓：\n- {cash.get('fund_name')}\n- 当前市值：{money(cash.get('current_value', 0))}\n- 当前份额：{num(cash.get('holding_units'), 6)}"
-    if constraint.get("notes"):
-        text += "\n\n约束提示：\n" + "\n".join(f"- {note}" for note in constraint["notes"])
-    text += "\n\n录入说明：\n- buy / switch_in 会优先从资金存储仓扣减。\n- sell / switch_out 会将回款写回资金存储仓。\n- 如已知成交净值或成交份额，建议录入，可提升持仓精度。"
-    return text
 
 
-def build_settings_text(
-    home: Path,
-    selected_date: str,
-    portfolio: dict,
-    project: dict,
-    strategy: dict,
-    watchlist: dict,
-    llm_config: dict,
-    llm_raw: dict,
-    realtime: dict,
-    preflight: dict,
-    manifests: dict[str, dict],
-) -> str:
-    runtime = project.get("runtime", {})
-    paths = project.get("paths", {})
-    latest_checks = preflight.get("checks", [])[-8:]
-    manifest_lines = []
-    for label, payload in manifests.items():
-        if not payload:
-            manifest_lines.append(f"- {label}: 暂无 manifest")
-            continue
-        errors = payload.get("errors") or []
-        extra_error = f" | error={errors[-1].get('error', '')}" if errors else ""
-        manifest_lines.append(
-            f"- {label}: status={payload.get('status', '')} | current_step={payload.get('current_step', '') or '—'} | total_seconds={payload.get('total_seconds', '—')}{extra_error}"
-        )
-    return (
-        f"agent_home = {home}\n"
-        f"selected_date = {selected_date}\n"
-        f"configured_python_executable = {runtime.get('python_executable', '')}\n"
-        f"desktop_launcher = {paths.get('desktop_launcher', '')}\n"
-        f"strategy_risk_profile = {strategy.get('portfolio', {}).get('risk_profile', '')}\n"
-        f"strategy_cash_hub_floor = {strategy.get('portfolio', {}).get('cash_hub_floor', '')}\n"
-        f"strategy_daily_max_gross_trade_amount = {strategy.get('portfolio', {}).get('daily_max_gross_trade_amount', strategy.get('portfolio', {}).get('daily_max_trade_amount', ''))}\n"
-        f"strategy_daily_max_net_buy_amount = {strategy.get('portfolio', {}).get('daily_max_net_buy_amount', strategy.get('portfolio', {}).get('daily_max_trade_amount', ''))}\n"
-        f"strategy_dca_amount_per_fund = {strategy.get('core_dca', {}).get('amount_per_fund', '')}\n"
-        f"strategy_report_mode = {strategy.get('schedule', {}).get('report_mode', '')}\n"
-        f"watchlist_count = {len(watchlist.get('funds', []) or [])}\n"
-        f"portfolio_as_of_date = {portfolio.get('as_of_date', '')}\n"
-        f"portfolio_last_valuation_generated_at = {portfolio.get('last_valuation_generated_at', '')}\n"
-        f"model_provider = {llm_config.get('model_provider', '')}\n"
-        f"model = {llm_config.get('model', '')}\n"
-        f"llm_mode = {llm_raw.get('mode', '')}\n"
-        f"transport_name = {llm_raw.get('transport_name', '')}\n"
-        f"stream_incomplete = {llm_raw.get('stream_incomplete', '')}\n\n"
-        f"preflight_status = {preflight.get('status', '')}\n"
-        f"preflight_checked_at = {preflight.get('checked_at', '')}\n"
-        f"preflight_output = {home / 'db' / 'preflight' / 'latest.json'}\n"
-        + ("preflight_recent_checks =\n" + "\n".join(f"- {item.get('name')} | {item.get('status')} | {item.get('detail')}" for item in latest_checks) + "\n\n" if latest_checks else "\n")
-        + "latest_manifests =\n"
-        + "\n".join(manifest_lines)
-        + "\n\n"
-        f"validated_advice = {home / 'db' / 'validated_advice' / (selected_date + '.json')}\n"
-        f"portfolio_definition = {home / 'config' / 'portfolio_definition.json'}\n"
-        f"portfolio_state_current = {home / 'db' / 'portfolio_state' / 'current.json'}\n"
-        f"portfolio_state_snapshot = {home / 'db' / 'portfolio_state' / 'snapshots' / (selected_date + '.json')}\n"
-        f"realtime_monitor = {home / 'db' / 'realtime_monitor' / (selected_date + '.json')}\n"
-        f"portfolio_valuation = {home / 'db' / 'portfolio_valuation' / (selected_date + '.json')}\n"
-        f"aggregate = {home / 'db' / 'agent_outputs' / selected_date / 'aggregate.json'}\n"
-        f"review_result = {home / 'db' / 'review_results' / (selected_date + '_T0.json')}\n"
-        f"execution_sync_actual_trades = {home / 'db' / 'execution_sync' / 'actual_trades' / (selected_date + '.json')}\n"
-        f"portfolio_report = {home / 'reports' / 'daily' / (selected_date + '_portfolio.md')}\n"
-        f"review_report = {home / 'reports' / 'daily' / (selected_date + '_review.md')}\n\n"
-        f"realtime_policy = {realtime.get('realtime_policy', {})}\n\n"
-        f"说明：界面显示层已对历史乱码做自动修复；后续新数据会尽量保持 UTF-8 干净输出。"
-    )
 
 
 def build_dashboard_text(
@@ -1009,136 +616,18 @@ def build_realtime_summary_text(realtime: dict) -> str:
     )
 
 
-def build_trade_output_text(trade_date: str, items: list[dict]) -> str:
-    lines = [f"交易日期：{trade_date}", ""]
-    for item in items:
-        line = f"- {item.get('fund_code')} | {item.get('fund_name')} | {item.get('action')} | {money(item.get('amount', 0))}"
-        if item.get("trade_nav") not in (None, ""):
-            line += f" | 净值={item.get('trade_nav')}"
-        if item.get("units") not in (None, ""):
-            line += f" | 份额={item.get('units')}"
-        if item.get("suggestion_id"):
-            line += f" | 建议={item.get('suggestion_id')}"
-        line += f" | {item.get('note', '')}"
-        lines.append(line)
-    if not items:
-        lines.append("- 当日暂无交易记录。")
-    return "\n".join(lines)
 
 
-def build_portfolio_sync_preview_text(preview: dict) -> str:
-    lines = [
-        f"同步日期：{preview.get('sync_date', '暂无')}",
-        f"来源：{preview.get('provider', 'alipay')}",
-        f"截图数量：{preview.get('image_count', 0)}",
-        f"可直接同步：{'是' if preview.get('apply_ready') else '否'}",
-        f"识别条目：{len(preview.get('matched_items', []) or []) + len(preview.get('unmatched_detected', []) or [])}",
-        f"已匹配持仓：{len(preview.get('matched_items', []) or [])}",
-        f"未匹配条目：{len(preview.get('unmatched_detected', []) or [])}",
-        f"系统中缺失于截图的持仓：{len(preview.get('missing_portfolio_funds', []) or [])}",
-        "",
-        "预警：",
-    ]
-    warning_lines = [str(item).strip() for item in (preview.get("warnings", []) or []) if str(item).strip()]
-    warning_lines.extend(str(item).strip() for item in (preview.get("vision_warnings", []) or []) if str(item).strip())
-    lines.extend(f"- {item}" for item in (warning_lines or ["暂无"]))
-    lines.extend(["", "已匹配项目："])
-    for item in preview.get("matched_items", []) or []:
-        lines.append(
-            f"- {item.get('display_name')} -> {item.get('matched_fund_name')} ({item.get('matched_fund_code')})"
-            f" | score={item.get('match_score')}"
-            f" | 市值 {money(item.get('before_current_value', 0))} -> {money(item.get('current_value', 0))}"
-            f" | 持仓收益 {money(item.get('before_holding_pnl', 0))} -> {money(item.get('holding_pnl', 0))}"
-            f" | 收益率 {pct(item.get('before_holding_return_pct', 0), 2)} -> {pct(item.get('holding_return_pct', 0), 2)}"
-            f" | 状态 {item.get('match_status')}"
-        )
-    if not (preview.get("matched_items") or []):
-        lines.append("- 暂无可同步项目。")
-
-    lines.extend(["", "未匹配截图条目："])
-    for item in preview.get("unmatched_detected", []) or []:
-        lines.append(f"- {item.get('display_name')} | 市值 {money(item.get('current_value', 0))}")
-    if not (preview.get("unmatched_detected") or []):
-        lines.append("- 暂无。")
-
-    lines.extend(["", "系统外新基金候选："])
-    for item in preview.get("new_fund_candidates", []) or []:
-        lines.append(
-            f"- {item.get('display_name')} -> {item.get('matched_fund_name')} ({item.get('matched_fund_code')})"
-            f" | 来源 {item.get('match_source')}"
-            f" | 默认角色 {item.get('role') or '待推断'}"
-        )
-    if not (preview.get("new_fund_candidates") or []):
-        lines.append("- 暂无。")
-
-    lines.extend(["", "当前系统持仓但截图未出现："])
-    for item in preview.get("missing_portfolio_funds", []) or []:
-        lines.append(f"- {item.get('fund_name')} ({item.get('fund_code')}) | 当前市值 {money(item.get('current_value', 0))}")
-    if not (preview.get("missing_portfolio_funds") or []):
-        lines.append("- 暂无。")
-    return "\n".join(lines)
 
 
-def build_portfolio_sync_apply_text(summary: dict) -> str:
-    lines = [
-        f"同步日期：{summary.get('sync_date', '暂无')}",
-        f"来源：{summary.get('provider', 'alipay')}",
-        f"截图数量：{summary.get('image_count', 0)}",
-        f"更新基金数：{summary.get('updated_fund_count', 0)}",
-        f"新增基金数：{summary.get('added_fund_count', 0)}",
-        f"归零缺失持仓数：{summary.get('dropped_missing_count', 0)}",
-        f"未匹配截图条目数：{summary.get('unmatched_detected_count', 0)}",
-        f"当前持仓文件：{summary.get('current_path', '')}",
-        f"快照文件：{summary.get('snapshot_path', '')}",
-        "",
-        "已更新基金：",
-    ]
-    updated = summary.get("updated_fund_codes", []) or []
-    added = summary.get("added_fund_codes", []) or []
-    dropped = summary.get("dropped_missing_fund_codes", []) or []
-    lines.extend(f"- {code}" for code in (updated or ["暂无"]))
-    lines.extend(["", "已新增基金："])
-    lines.extend(f"- {code}" for code in (added or ["暂无"]))
-    lines.extend(["", "已归零基金："])
-    lines.extend(f"- {code}" for code in (dropped or ["暂无"]))
-    return "\n".join(lines)
 
 
-def build_fund_list_label(item: dict) -> str:
-    status = item.get("execution_status", "")
-    status_text = f" | {status}" if status else ""
-    return f"{item.get('fund_code')} | {item.get('fund_name')} | {item.get('validated_action')} {money(item.get('validated_amount', 0))}{status_text}"
 
 
-def build_agent_list_label(name: str, agent: dict) -> str:
-    confidence = agent.get("output", {}).get("confidence", "—")
-    return f"{name} | {agent.get('status', 'unknown')} | {confidence}"
 
 
-def build_realtime_row_values(item: dict) -> tuple[str, str, str, str, str, str]:
-    return (
-        f"{item['fund_code']} {item['fund_name'][:10]}",
-        num(item.get("holding_units"), 2),
-        f"{float(item.get('estimated_intraday_pnl_amount', 0.0)):.2f}",
-        pct(item.get("effective_change_pct", 0), 2),
-        num(item.get("confidence"), 2),
-        item.get("mode", ""),
-    )
 
 
-def build_review_detail_fallback(selected_date: str, review_batches: list[dict]) -> str:
-    items = [entry for batch in review_batches for entry in (batch.get("items", []) or [])]
-    lines = [f"复盘日期：{selected_date}", ""]
-    lines.extend(
-        f"- {x.get('review_source', 'advice')} | {x.get('fund_code')} | {x.get('fund_name')} | "
-        f"{x.get('source_action', x.get('validated_action'))} {money(x.get('source_amount', x.get('validated_amount', 0)))} | "
-        f"outcome={x.get('outcome')} | diagnostic={x.get('diagnostic_label', 'unknown')} | "
-        f"basis={x.get('evaluation_basis', 'review_day_change')} | return={pct(x.get('evaluation_return_pct'), 2)}"
-        for x in items
-    )
-    if not items:
-        lines.append("暂无夜间复盘报告。")
-    return "\n".join(lines)
 
 
 def build_learning_summary_text(selected_date: str, cycle: dict, ledger: dict, replay_experiments: list[dict], memory: dict) -> str:
@@ -1186,28 +675,8 @@ def build_learning_summary_text(selected_date: str, cycle: dict, ledger: dict, r
     return "\n".join(lines)
 
 
-def build_long_memory_lines(items: list[dict], domain: str, limit: int = 12) -> list[str]:
-    filtered = [item for item in items if item.get("domain") == domain]
-    lines = []
-    for item in filtered[:limit]:
-        lines.append(
-            f"{item.get('title', item.get('memory_id', ''))} | {item.get('status', '')} | "
-            f"confidence={num(item.get('confidence'), 2)} | support={item.get('support_count', 0)} | "
-            f"{item.get('text', '')}"
-        )
-    return lines
 
 
-def build_pending_memory_lines(items: list[dict], limit: int = 12) -> list[str]:
-    lines = []
-    for item in items[:limit]:
-        refs = item.get("evidence_refs", []) or []
-        lines.append(
-            f"{item.get('memory_id', '')} | {item.get('domain', '')}/{item.get('entity_key', '')} | "
-            f"{item.get('title', '')} | confidence={num(item.get('confidence'), 2)} | evidence={len(refs)}"
-        )
-        lines.append(f"  {item.get('text', '')}")
-    return lines
 
 
 def build_learning_detail_fallback(selected_date: str, cycle: dict, ledger: dict, review_batches: list[dict]) -> str:

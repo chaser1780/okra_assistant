@@ -15,12 +15,13 @@ import {
 } from "recharts";
 import type { FundAnalysisAgentCard, FundDetailPayload, LongMemoryRecord } from "../../lib/types";
 import { useFundDetailQuery } from "../../lib/workbenchQuery";
-import { asNumber, compactMoney, lines, signedMoney, signedPct, text } from "../../lib/format";
+import { asNullableNumber, asNumber, compactMoney, lines, signedMoney, signedPct, text } from "../../lib/format";
 import { actionLabel, evidencePathLabel, memoryText, memoryTitle, narrativeText, roleLabel, statusLabel, styleLabel, valueLabel } from "../../lib/display";
 import { Badge, Button, Card, EmptyState, SectionTitle } from "../../components/ui";
 import { DrawdownChart, TrendChart } from "../../components/okra/ChartPrimitives";
 import { ChartFrame, TerminalPanel } from "../../components/okra/TerminalChrome";
 import { ResearchDataContext, SimulationTrackRail } from "../../components/okra/ResearchContext";
+import { QuantFundBlock } from "../../components/okra/QuantFundBlock";
 
 const ranges = ["近1月", "近3月", "近6月", "近1年", "成立以来"];
 
@@ -183,8 +184,8 @@ export function FundDetailPage({
             <InfoRow label="估算涨跌" value={signedPct(realtime.estimate_change_pct)} />
             <InfoRow label="代理涨跌" value={signedPct(realtime.proxy_change_pct)} />
             <InfoRow label="今日估算收益" value={signedMoney(realtime.estimated_intraday_pnl_amount)} />
-            <InfoRow label="异常分数" value={asNumber(realtime.anomaly_score).toFixed(2)} />
-            <InfoRow label="置信度" value={asNumber(realtime.confidence).toFixed(2)} />
+            <InfoRow label="异常分数" value={asNullableNumber(realtime.anomaly_score)?.toFixed(2) ?? "不可用"} />
+            <InfoRow label="置信度" value={asNullableNumber(realtime.confidence)?.toFixed(2) ?? "不可用"} />
           </div>
           <p className="mt-4 rounded-md border border-slate-800 bg-slate-950/60 p-3 text-sm leading-6 text-slate-400">{narrativeText(realtime.reason, "暂无估值说明。")}</p>
         </Card>
@@ -269,6 +270,8 @@ export function FundDetailPage({
           </div>
         </Card>
       </section>
+
+      <QuantFundBlock fundCode={fundCode} selectedDate={selectedDate} />
 
       <StrategyExperimentResults experiments={detail.strategyExperiments ?? []} />
 
@@ -378,7 +381,7 @@ function AgentCard({ card }: { card: FundAnalysisAgentCard }) {
       <div className="flex items-center justify-between gap-3">
         <div>
           <div className="text-sm font-bold text-slate-100">{valueLabel(card.agent_name)}</div>
-          <div className="mt-1 text-xs text-slate-500">{text(card.stageLabel, card.stage)} | 置信度 {asNumber(card.confidence).toFixed(2)}</div>
+          <div className="mt-1 text-xs text-slate-500">{text(card.stageLabel, card.stage)} | 置信度 {asNullableNumber(card.confidence)?.toFixed(2) ?? "不可用"}</div>
         </div>
         <div className="flex items-center gap-2">
           <Badge tone={card.stage === "manager" ? "success" : card.stage === "researcher" ? "warning" : "info"}>{text(card.stageLabel, card.stage)}</Badge>

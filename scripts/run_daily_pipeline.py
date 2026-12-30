@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
-import subprocess
+import os
+from stage_runner import run_stage
+import uuid
 import sys
 import threading
 import time
@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from common import actual_trade_dir, dump_json, load_json, load_llm_config, load_review_config, project_relative_path, resolve_agent_home, resolve_date, timestamp_now
+from common import actual_trade_dir, add_trading_days, dump_json, load_json, load_llm_config, load_review_config, project_relative_path, resolve_agent_home, resolve_date, timestamp_now
 from common import (
     committee_advice_path,
     committee_decision_bundle_path,
@@ -37,8 +37,7 @@ from common import (
     validated_advice_path,
 )
 from preflight_check import perform_preflight
-from rag_config import rag_agent_shadow_settings, rag_db_path
-from rag_index_store import connect_store
+from rag_config import rag_agent_shadow_settings
 from run_manifest_utils import begin_step, finalize_manifest, finish_step, new_run_manifest, write_manifest
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -109,48 +108,6 @@ def _promoted_run_matches_request(agent_home: Path, report_date: str, extra_args
         and status.get("llm_model") == expected_model
         and status.get("production_eligible") is (not expected_mock)
     )
-
-
-def _stable_digest(value) -> str:
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
-
-
-def _rag_manifest_freshness_marker(agent_home: Path, report_date: str) -> Path:
-    marker = agent_home / "db" / "rag" / "active_manifest_set.sha256"
-    try:
-        db_path = rag_db_path(agent_home)
-        if not db_path.exists():
-            return marker
-        manifest_rows = []
-        with connect_store(agent_home) as conn:
-            manifest_rows = [
-                dict(row)
-                for row in conn.execute(
-                    """
-                    SELECT scope_key, manifest_id, activated_at
-                    FROM active_manifests
-                    ORDER BY scope_key
-                    """
-                ).fetchall()
-            ]
-        if not manifest_rows and not marker.exists():
-            return marker
-        digest = _stable_digest(manifest_rows)
-        previous = marker.read_text(encoding="utf-8").strip() if marker.exists() else ""
-        if digest != previous:
-            marker.parent.mkdir(parents=True, exist_ok=True)
-            marker.write_text(digest, encoding="utf-8")
-    except Exception:
-        pass
-    return marker
-
-
-def _is_up_to_date(target: Path, dependency: Path | None = None) -> bool:
-    if not target.exists():
-        return False
-    if dependency is None or not dependency.exists():
-        return True
-    return target.stat().st_mtime >= dependency.stat().st_mtime
 
 
 STEP_OUTPUT_CHECKS = {
@@ -282,19 +239,15 @@ def run_step(
     if extra_args:
         command.extend(extra_args)
     try:
-        completed = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
+        completed = run_stage(command, agent_home, script_name)
         if completed.stdout:
             print(completed.stdout.rstrip(), flush=True)
         if completed.stderr:
             print(completed.stderr.rstrip(), file=sys.stderr, flush=True)
         if completed.returncode != 0:
             error_payload = {
+                "schema_version": "step_error.v1",
+                "run_id": os.environ.get("OKRA_ANALYSIS_RUN_ID", ""),
                 "report_date": report_date,
                 "generated_at": timestamp_now(),
                 "step_name": script_name,
@@ -415,6 +368,147 @@ def run_rag_shadow(agent_home: Path, report_date: str, *, strict: bool = False, 
     return timings
 
 
+def _quant_step_available(script_name: str) -> bool:
+    return (SCRIPT_DIR / script_name).exists()
+
+
+def _write_quant_unavailable(agent_home: Path, report_date: str, kind: str, path_fn) -> None:
+    """OKRA_QUANT_DISABLE=1：为 quant 产物写 unavailable 占位，供下游识别"未启用"。"""
+    from common import decision_shadow_path as _shadow_path
+    from common import dump_json as _dump
+    from common import holdings_pit_path as _holdings_path
+    from common import long_horizon_judgments_path as _horizon_path
+    from common import manager_ability_path as _ability_path
+    from common import quant_metrics_path as _metrics_path
+    from common import style_exposure_path as _style_path
+
+    writers = {
+        "quant_metrics": _metrics_path,
+        "style_exposure": _style_path,
+        "manager_ability": _ability_path,
+        "holdings_pit": _holdings_path,
+        "decision_shadow": _shadow_path,
+        "long_horizon_judgments": _horizon_path,
+    }
+    fn = writers.get(kind, path_fn)
+    if fn is None:
+        return
+    payload = {
+        "schema_version": "quant.v1",
+        "kind": kind,
+        "report_date": report_date,
+        "generated_at": timestamp_now(),
+        "status": "unavailable",
+        "warnings": ["OKRA_QUANT_DISABLE=1"],
+        "funds": {},
+    }
+    _dump(fn(agent_home, report_date), payload)
+
+
+def run_quant_pipeline(agent_home: Path, report_date: str, record_step=None) -> dict[str, float]:
+    """可选 quant 阶段（契约 §7）：任何一步失败只记 warning，绝不阻断 today_analysis。
+
+    阶段顺序：
+      A. 取数（与 quotes 并行后跑）：先增量刷新官方净值/基准历史（仅追加新日期，失败只降级），
+         再 fetch_style_indices -> fetch_factor_series；fetch_fund_holdings 并行。
+      B. 证据产物（score_funds 之后、promoted chain 之前）：build_quant_metrics / style_analysis /
+         manager_ability / build_holdings_pit -> build_decision_shadow / build_long_horizon_judgments。
+      脚本不存在（尚未安装）时静默跳过；OKRA_QUANT_DISABLE=1 时写 unavailable 占位并跳过执行。
+    """
+    timings: dict[str, float] = {}
+    disabled = os.environ.get("OKRA_QUANT_DISABLE", "") == "1"
+    if disabled:
+        for kind in (
+            "quant_metrics",
+            "style_exposure",
+            "manager_ability",
+            "holdings_pit",
+            "decision_shadow",
+            "long_horizon_judgments",
+        ):
+            _write_quant_unavailable(agent_home, report_date, kind, None)
+        print(">>> QUANT_DISABLED OKRA_QUANT_DISABLE=1 (wrote unavailable markers)", flush=True)
+        return timings
+
+    def run_optional(script_name: str, extra_args: list[str] | None = None, label: str | None = None) -> None:
+        if not _quant_step_available(script_name):
+            print(f">>> QUANT_SKIP {script_name} (not installed)", flush=True)
+            return
+        try:
+            timings[script_name] = run_step(
+                script_name,
+                agent_home,
+                report_date,
+                False,
+                extra_args=extra_args,
+                step_label=label,
+                record_step=record_step,
+            )
+        except Exception as exc:
+            print(f">>> QUANT_DEGRADED {script_name}: {exc}", flush=True)
+
+    # A. 数据取数（WP-B）：先增量补齐官方净值/基准历史，再 style_indices -> factor_series；holdings 独立并行。
+    run_optional("fetch_fund_nav_history.py", extra_args=["--incremental"], label="quant_fetch_fund_nav_incremental")
+    run_optional("fetch_benchmark_history.py", extra_args=["--incremental"], label="quant_fetch_benchmark_incremental")
+    run_optional("fetch_style_indices.py", label="quant_fetch_style_indices")
+    run_optional("fetch_factor_series.py", label="quant_fetch_factor_series")
+    run_optional("fetch_fund_holdings.py", label="quant_fetch_fund_holdings")
+    return timings
+
+
+def run_quant_evidence(agent_home: Path, report_date: str, record_step=None) -> dict[str, float]:
+    """B 段：quant 证据产物 + shadow（必须在 run_promoted_advice_chain 之前完成）。"""
+    timings: dict[str, float] = {}
+    disabled = os.environ.get("OKRA_QUANT_DISABLE", "") == "1"
+    if disabled:
+        return timings
+
+    def run_optional(script_name: str, extra_args: list[str] | None = None, label: str | None = None) -> None:
+        if not _quant_step_available(script_name):
+            print(f">>> QUANT_SKIP {script_name} (not installed)", flush=True)
+            return
+        try:
+            timings[script_name] = run_step(
+                script_name,
+                agent_home,
+                report_date,
+                False,
+                extra_args=extra_args,
+                step_label=label,
+                record_step=record_step,
+            )
+        except Exception as exc:
+            print(f">>> QUANT_DEGRADED {script_name}: {exc}", flush=True)
+
+    run_optional("build_quant_metrics.py", label="quant_build_metrics")
+    run_optional("style_analysis.py", label="quant_style_analysis")
+    run_optional("manager_ability.py", label="quant_manager_ability")
+    run_optional("build_holdings_pit.py", label="quant_holdings_pit")
+    run_optional("build_decision_shadow.py", label="quant_decision_shadow")
+    run_optional("build_long_horizon_judgments.py", label="quant_long_horizon_judgments")
+    return timings
+
+
+def run_nightly_quant(agent_home: Path, report_date: str, record_step=None) -> dict[str, float]:
+    """夜间 quant 学习步骤（WP-D）：build_signal_stats / sync_signal_memory / build_ablation_report。"""
+    timings: dict[str, float] = {}
+    if os.environ.get("OKRA_QUANT_DISABLE", "") == "1":
+        return timings
+    for script_name, label in (
+        ("build_signal_stats.py", "nightly_signal_stats"),
+        ("sync_signal_memory.py", "nightly_sync_signal_memory"),
+        ("build_ablation_report.py", "nightly_ablation_report"),
+    ):
+        if not _quant_step_available(script_name):
+            print(f">>> QUANT_SKIP {script_name} (not installed)", flush=True)
+            continue
+        try:
+            timings[script_name] = run_step(script_name, agent_home, report_date, False, step_label=label, record_step=record_step)
+        except Exception as exc:
+            print(f">>> QUANT_DEGRADED {script_name}: {exc}", flush=True)
+    return timings
+
+
 def run_intraday(
     agent_home: Path,
     report_date: str,
@@ -437,6 +531,8 @@ def run_intraday(
             record_step=record_step,
         )
     )
+    # quant 数据取数（可选、失败不阻断）。
+    timings.update(run_quant_pipeline(agent_home, report_date, record_step=record_step))
     timings.update(
         run_parallel_steps(
             [
@@ -448,6 +544,8 @@ def run_intraday(
             record_step=record_step,
         )
     )
+    # quant 证据产物 + shadow：必须在 run_promoted_advice_chain 之前完成（契约 §7）。
+    timings.update(run_quant_evidence(agent_home, report_date, record_step=record_step))
     timings["build_llm_context.py"] = maybe_run_step(
         "build_llm_context.py",
         agent_home,
@@ -492,7 +590,9 @@ def run_intraday(
     return timings
 
 
-def add_business_days(base_date: str, offset: int) -> str:
+def add_business_days(base_date: str, offset: int, *, agent_home: Path | None = None) -> str:
+    if agent_home is not None:
+        return add_trading_days(agent_home, base_date, offset)
     current = datetime.strptime(base_date, "%Y-%m-%d").date()
     remaining = int(offset)
     while remaining > 0:
@@ -530,7 +630,7 @@ def due_review_jobs(agent_home: Path, review_date: str) -> list[dict]:
         has_advice = (validated_dir / f"{base_date}.json").exists()
         has_execution = (trade_dir / f"{base_date}.json").exists()
         for horizon in horizons:
-            due_date = add_business_days(base_date, horizon)
+            due_date = add_business_days(base_date, horizon, agent_home=agent_home)
             if due_date != review_date:
                 continue
             jobs.append(
@@ -561,6 +661,8 @@ def run_nightly(agent_home: Path, report_date: str, demo: bool, resume_existing:
         )
     )
     timings["revalue_portfolio_official_nav.py"] = run_step("revalue_portfolio_official_nav.py", agent_home, report_date, False, record_step=record_step)
+    # 夜间 quant 学习步骤（可选、失败不阻断）。
+    timings.update(run_nightly_quant(agent_home, report_date, record_step=record_step))
     timings["run_learning_cycle.py"] = maybe_run_step(
         "run_learning_cycle.py",
         agent_home,
@@ -588,6 +690,7 @@ def print_timing_summary(mode: str, timings: dict[str, float]) -> None:
 
 
 def main() -> None:
+    os.environ.setdefault("OKRA_ANALYSIS_RUN_ID", uuid.uuid4().hex)
     parser = argparse.ArgumentParser(description="Run the full daily fund pipeline.")
     parser.add_argument("--agent-home", help="Override FUND_AGENT_HOME.")
     parser.add_argument("--date", help="Report date in YYYY-MM-DD format.")

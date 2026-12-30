@@ -3,7 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>OKRA Workbench</title>
+    <script>
+      try {
+        const appearance = JSON.parse(localStorage.getItem("okra.appearance") || "{}");
+        document.documentElement.dataset.theme = appearance.theme === "light" ? "light" : "dark";
+        document.documentElement.dataset.quiet = appearance.quiet === true ? "true" : "false";
+      } catch (_) {
+        document.documentElement.dataset.theme = "dark";
+        document.documentElement.dataset.quiet = "false";
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

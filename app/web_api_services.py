@@ -359,6 +359,8 @@ class TaskController:
             }
 
     def run_task(self, kind: str, *, force: bool = False, run_date: str | None = None, automatic: bool = False) -> dict[str, Any]:
+        if automatic and os.environ.get("OKRA_DESKTOP_SMOKE") == "1":
+            return {"ok": True, "task": kind, "skipped": True, "reason": "desktop_smoke"}
         with self._run_lock, (file_lock(lock_path(self.home, "api_task_dispatch"), timeout_seconds=30.0) if kind == "realtime" else nullcontext()):
             run_date = _coerce_task_date(run_date)
             if kind == "daily":

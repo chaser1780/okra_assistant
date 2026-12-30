@@ -1,0 +1,153 @@
+{
+  "schema_version": "quant.v1",
+  "kind": "quant_metrics",
+  "report_date": "2026-10-30",
+  "generated_at": "2026-10-30T23:41:21+08:00",
+  "status": "ok",
+  "warnings": [],
+  "funds": {
+    "110011": {
+      "fund_name": "易方达蓝筹",
+      "category": "active_equity",
+      "benchmark_key": "csi300",
+      "n_nav": 668,
+      "risk_profile": {
+        "as_of": "2026-10-30",
+        "n_nav": 668,
+        "windows": {
+          "63": {
+            "status": "ok",
+            "n": 63,
+            "annualized_return": 0.35276875392235185,
+            "annualized_vol": 0.0003101993095206621,
+            "sharpe": 974.6465438722703,
+            "max_drawdown": -0.0,
+            "beta": 0.041372856179074345,
+            "alpha_annual": 0.3415354087457356,
+            "alpha_r2": 0.002916916688901039,
+            "tracking_error": 0.0004966179171576181,
+            "information_ratio": 202.4627144966113,
+            "up_capture": 1.4982782673966988,
+            "down_capture": null
+          },
+          "126": {
+            "status": "ok",
+            "n": 126,
+            "annualized_return": 0.35275988541465275,
+            "annualized_vol": 0.00031408112654026206,
+            "sharpe": 962.579719902213,
+            "max_drawdown": -0.0,
+            "beta": 0.03148388114435344,
+            "alpha_annual": 0.3442072019322404,
+            "alpha_r2": 0.0018523157617513775,
+            "tracking_error": 0.00052094194218313,
+            "information_ratio": 193.18119437592628,
+            "up_capture": 1.4989598913937654,
+            "down_capture": null
+          },
+          "252": {
+            "status": "ok",
+            "n": 252,
+            "annualized_return": 0.35284473859979193,
+            "annualized_vol": 0.0003337889954577545,
+            "sharpe": 905.9343859192902,
+            "max_drawdown": -0.0,
+            "beta": 0.10326417980094495,
+            "alpha_annual": 0.3250027043064474,
+            "alpha_r2": 0.018065245433756427,
+            "tracking_error": 0.0005110610482346655,
+            "information_ratio": 197.19660372646695,
+            "up_capture": 1.4998699984383712,
+            "down_capture": null
+          }
+        },
+        "overall": {
+          "status": "ok",
+          "n": 667,
+          "annualized_return": 0.35284935183046984,
+          "annualized_vol": 0.00045937435903040114,
+          "sharpe": 658.274426071772,
+          "max_drawdown": -0.0
+        },
+        "warnings": []
+      },
+      "peer_percentile": null,
+      "quant_score": 70.0,
+      "notes": [
+        "peer_percentile_unavailable"
+      ]
+    },
+    "000001": {
+      "fund_name": "华夏债券",
+      "category": "bond",
+      "benchmark_key": "csi300",
+      "n_nav": 668,
+      "risk_profile": {
+        "as_of": "2026-10-30",
+        "n_nav": 668,
+        "windows": {
+          "63": {
+            "status": "ok",
+            "n": 63,
+            "annualized_return": 0.02546553830169218,
+            "annualized_vol": 0.00036582701330212464,
+            "sharpe": 68.74291081250112,
+            "max_drawdown": -0.0,
+            "beta": -0.06673434867639617,
+            "alpha_annual": 0.039366352732194354,
+            "alpha_r2": 0.0054565982742210695,
+            "tracking_error": 0.0005654101725617832,
+            "information_ratio": -312.4104732886814,
+            "up_capture": 0.12462586777021663,
+            "down_capture": null
+          },
+          "126": {
+            "status": "ok",
+            "n": 126,
+            "annualized_return": 0.025547112057145105,
+            "annualized_vol": 0.00036557704553364094,
+            "sharpe": 69.00752469501401,
+            "max_drawdown": -0.0,
+            "beta": -0.012685934524750881,
+            "alpha_annual": 0.028174280181790357,
+            "alpha_r2": 0.00022197765927367552,
+            "tracking_error": 0.0005680358739362558,
+            "information_ratio": -310.6570857925336,
+            "up_capture": 0.12507970060857956,
+            "down_capture": null
+          },
+          "252": {
+            "status": "ok",
+            "n": 252,
+            "annualized_return": 0.02551558752997507,
+            "annualized_vol": 0.00034436605497695276,
+            "sharpe": 73.16870122267468,
+            "max_drawdown": -0.0,
+            "beta": -0.03186246658028048,
+            "alpha_annual": 0.03212385108927851,
+            "alpha_r2": 0.0016158707166452624,
+            "tracking_error": 0.0005651254468504167,
+            "information_ratio": -312.16893454937417,
+            "up_capture": 0.12497712820897813,
+            "down_capture": null
+          }
+        },
+        "overall": {
+          "status": "ok",
+          "n": 667,
+          "annualized_return": 0.025526859758229437,
+          "annualized_vol": 0.0002755579655350106,
+          "sharpe": 91.47907808913077,
+          "max_drawdown": -0.0
+        },
+        "warnings": []
+      },
+      "peer_percentile": null,
+      "quant_score": 70.0,
+      "notes": [
+        "peer_percentile_unavailable"
+      ]
+    }
+  },
+  "peers": {}
+}

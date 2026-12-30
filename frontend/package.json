@@ -1,11 +1,12 @@
 {
   "name": "okra-workbench",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.1",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173",
     "build": "tsc && vite build",
+    "test": "node --experimental-strip-types validate_round3.mts",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "tauri:check": "cd src-tauri && cargo check",
     "tauri": "tauri"
@@ -21,8 +22,7 @@
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.30.1",
     "recharts": "^2.15.0",
-    "tailwind-merge": "^2.5.5",
-    "vite": "^8.0.10"
+    "tailwind-merge": "^2.5.5"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.4.1",
@@ -32,6 +32,7 @@
     "autoprefixer": "^10.4.20",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.15",
-    "typescript": "^5.6.3"
+    "typescript": "^5.6.3",
+    "vite": "^8.0.10"
   }
 }
