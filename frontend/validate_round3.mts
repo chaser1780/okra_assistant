@@ -19,6 +19,7 @@ import {
   fixtureExecutionSync
 } from "./test-fixtures/simulation-v2.mjs";
 
+import { fractionPct, asNullableNumber } from "./src/lib/format.ts";
 let pass = 0, fail = 0;
 function check(name: string, cond: boolean, extra = "") {
   if (cond) { pass++; console.log("PASS " + name); }
@@ -96,6 +97,10 @@ try {
   check("portfolio bad item: parse error (no silent drop)", false, "should have failed");
 } catch { check("portfolio bad item: parse error (no silent drop)", true); }
 
+check("volatility fraction is percent", fractionPct(0.18, 2) === "18.00%");
+check("weight fraction is percent", fractionPct(0.253, 1) === "25.3%");
+check("missing does not render as zero", fractionPct(null) === "—" && asNullableNumber(undefined) === null);
+check("real zero remains zero", fractionPct(0) === "0.0%");
 // fundingLineText 纯 helper 验证
 import { fundingLineText } from "./src/lib/display.ts";
 check("funding v2 flow 2000 shows 净流入", fundingLineText({ fundingMode: "virtual_external_flows", netExternalFlow: 2000 }, "10,000.00").includes("净流入 +2,000"));

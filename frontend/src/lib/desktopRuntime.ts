@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 export type DesktopMode = "local" | "remote";
@@ -74,4 +75,14 @@ export function getDesktopRuntimeConfig(): Promise<DesktopRuntimeConfig> {
       }));
   }
   return runtimeConfigPromise;
+}
+
+export function useDesktopRelease(appVersion?: string) {
+  const [runtime, setRuntime] = useState(buildDesktopRuntimeConfig);
+  useEffect(() => {
+    void getDesktopRuntimeConfig().then(setRuntime);
+  }, []);
+  const desktopReady = /^\d+\./.test(runtime.version);
+  const mismatched = desktopReady && appVersion !== runtime.version;
+  return { runtime, desktopReady, mismatched };
 }

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 from stage_runner import run_stage
+from research_policy import memory_batch_reason
 import sys
 import uuid
 from contextlib import contextmanager
@@ -26,6 +27,7 @@ from common import (
     load_json,
     long_horizon_judgments_path,
     market_close_time,
+    SHANGHAI_TZ,
     shanghai_now,
     timestamp_now,
     TradingCalendarUnavailableError,
@@ -418,6 +420,8 @@ def _read_memory_cycle(agent_home: Path, report_date: str) -> dict:
 
 
 def _needs_after_close_rerun(agent_home: Path, report_date: str) -> bool:
+    if (agent_home / "db" / "research_backfills" / f"{report_date}.json").exists():
+        return False
     meta = _read_today_meta(agent_home, report_date)
     if not meta:
         return True
@@ -469,8 +473,8 @@ def _write_automatic_skip(
         "analysis_run_id": run_id,
         "task": "today_analysis",
         "trigger": trigger,
-        "runAt": started.astimezone().isoformat(timespec="seconds"),
-        "started_at_shanghai": started.astimezone().isoformat(timespec="seconds"),
+        "runAt": started.isoformat(timespec="seconds"),
+        "started_at_shanghai": started.isoformat(timespec="seconds"),
         "market_close_time": market_close_time().strftime("%H:%M"),
         "analysis_quality": reason,
         "memory_eligible": False,
@@ -572,7 +576,16 @@ def run_today_analysis(
     resume_existing: bool = False,
 ) -> Path:
     ensure_layout(agent_home)
-    started = started_at or shanghai_now()
+    started = shanghai_now(started_at)
+    if started.tzinfo is None:
+        # Injected wall-clock times use the same exchange timezone as the scheduler.
+        started = started.replace(tzinfo=SHANGHAI_TZ)
+    if trigger == "backfill" or report_date != today_shanghai(started):
+        # No contemporary providers, confirmations, or live artifact writes for a past date.
+        marker = agent_home / "db" / "research_backfills" / f"{report_date}.json"
+        return dump_json(marker, {"report_date": report_date, "status": "skipped",
+                                  "reason": "historical_requires_frozen_replay", "memory_eligible": False,
+                                  "execution_eligible": False, "checked_at": timestamp_now()})
     if trigger in {"auto", "backfill", "compat_first_open"}:
         calendar = trading_calendar_status(agent_home, report_date)
         if not calendar.get("ready"):
@@ -612,12 +625,13 @@ def run_today_analysis(
         "analysis_run_id": str(uuid.uuid4()),
         "task": "today_analysis",
         "trigger": trigger,
-        "runAt": started.astimezone().isoformat(timespec="seconds"),
-        "started_at_shanghai": started.astimezone().isoformat(timespec="seconds"),
+        "runAt": started.isoformat(timespec="seconds"),
+        "started_at_shanghai": started.isoformat(timespec="seconds"),
         "market_close_time": market_close_time().strftime("%H:%M"),
         "analysis_quality": analysis_quality_for_start(agent_home, report_date, started),
     }
-    run_meta["memory_eligible"] = bool(run_meta["analysis_quality"] == "after_close")
+    run_meta["mock"] = bool(demo or llm_mock)
+    run_meta["memory_eligible"] = False
     runtime = {
         "status": RUNTIME_STATUS["running"],
         "phase": "startup",
@@ -667,10 +681,10 @@ def run_today_analysis(
 
         runtime.update({"phase": "execution_sync", "currentStep": "update_pending_confirmations", "elapsedSeconds": _elapsed_seconds(run_meta["started_at_shanghai"])})
         _write_runtime(agent_home, report_date, runtime)
-        confirmation_updates = update_pending_confirmations(agent_home, report_date)
+        confirmation_updates = {} if run_meta["mock"] else update_pending_confirmations(agent_home, report_date)
         configured_dca = (
             sync_configured_simulated_dca(agent_home, report_date)
-            if should_apply_configured_dca(report_date, started)
+            if not run_meta["mock"] and should_apply_configured_dca(report_date, started)
             else {"asOfDate": report_date, "status": "skipped", "reason": "historical_analysis_does_not_mutate_user_simulation", "created": [], "skipped": []}
         )
         execution_sync = build_execution_sync_payload(agent_home)
@@ -727,9 +741,13 @@ def run_today_analysis(
                 }
             )
             _write_runtime(agent_home, report_date, runtime)
+        reason = memory_batch_reason(agent_home, report_date, run_meta)
+        run_meta["memory_eligible"] = not reason
+        run_meta["memory_blocked_reason"] = reason
+        runtime["memoryEligible"] = not reason
         dump_json(paths.meta, run_meta)
 
-        memory_cycle = {"status": "skipped", "reason": "pre_close"}
+        memory_cycle = {"status": "skipped", "reason": reason}
         if run_meta["memory_eligible"]:
             try:
                 runtime.update({"phase": "long_memory", "currentStep": "run_long_memory_analysis", "elapsedSeconds": _elapsed_seconds(run_meta["started_at_shanghai"])})

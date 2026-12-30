@@ -117,7 +117,7 @@ class EvidenceAndReplayTests(unittest.TestCase):
         portfolio = {
             "portfolio_name": "Replay Test",
             "as_of_date": "2026-03-10",
-            "total_value": 600.0,
+            "total_value": 1600.0,
             "holding_pnl": 0.0,
             "funds": [
                 {
@@ -125,9 +125,9 @@ class EvidenceAndReplayTests(unittest.TestCase):
                     "fund_name": "Cash",
                     "role": "cash_hub",
                     "style_group": "cash",
-                    "current_value": 450.0,
+                    "current_value": 1450.0,
                     "allow_trade": True,
-                    "holding_units": 400.0,
+                    "holding_units": 1450.0,
                     "last_valuation_nav": 1.0,
                     "units_source": "stored",
                 },

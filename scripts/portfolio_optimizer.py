@@ -18,7 +18,8 @@ def _bucket_value_map(items: list[dict[str, Any]] | None = None) -> dict[str, fl
 def _bucket_pct_map(values: dict[str, float], total_value: float) -> dict[str, float]:
     if total_value <= 0:
         return {key: 0.0 for key in values}
-    return {key: round(max(0.0, value) / total_value * 100.0, 2) for key, value in values.items()}
+    # Compare before display rounding, including a first breach smaller than 0.01 percentage points.
+    return {key: max(0.0, value) / total_value * 100.0 for key, value in values.items()}
 
 
 def _named_value_map(items: list[dict[str, Any]] | None = None, *, key_name: str = "name") -> dict[str, float]:
@@ -70,6 +71,8 @@ def _combo_metrics(
     current_fund_values: dict[str, float],
     current_company_values: dict[str, float],
     total_value: float,
+    external_flows: bool = False,
+    cash_position: dict | None = None,
 ) -> dict[str, Any]:
     gross_trade = 0.0
     net_buy = 0.0
@@ -98,7 +101,16 @@ def _combo_metrics(
             theme_values[theme_family] = theme_values.get(theme_family, 0.0) - amount
             fund_values[fund_code] = fund_values.get(fund_code, 0.0) - amount
             company_values[company] = company_values.get(company, 0.0) - amount
+    if external_flows:
+        total_value += net_buy - sell_proceeds
+    elif cash_position:
+        # Internal transfers change the cash holding, never the portfolio denominator.
+        for values, key in ((bucket_values, "strategy_bucket"), (theme_values, "theme_family"),
+                            (fund_values, "fund_code"), (company_values, "management_company")):
+            name = cash_position[key]
+            values[name] = values.get(name, 0.0) + sell_proceeds - net_buy
     return {
+        "post_trade_value": round(total_value, 2),
         "gross_trade": round(gross_trade, 2),
         "net_buy": round(net_buy, 2),
         "sell_proceeds": round(sell_proceeds, 2),
@@ -129,32 +141,26 @@ def _concentration_reasons(
 ) -> list[str]:
     reasons: list[str] = []
     high_vol_themes = {"growth_cluster", "energy_transition", "cyclical_resources", "global_growth"}
-    for candidate in selected:
-        if str(candidate.get("action", "") or "") != "add":
-            continue
-        theme = str(candidate.get("theme_family", "") or "unknown")
-        if current_theme_pct.get(theme, 0.0) > max_single_theme_family_pct + 1e-9 and new_theme_pct.get(theme, 0.0) > current_theme_pct.get(theme, 0.0) + 1e-9:
+    def worsens(before: float, after: float, limit: float) -> bool:
+        return after > max(before, limit) + 1e-9
+
+    # Only constrain risk additions. Do not trap a portfolio already above a cap.
+    if not any(c.get("action") == "add" for c in selected):
+        return reasons
+    for theme, value in new_theme_pct.items():
+        if worsens(current_theme_pct.get(theme, 0), value, max_single_theme_family_pct):
             reasons.append(f"theme_family_worsens_overweight:{theme}")
-        if theme in high_vol_themes:
-            current_high_vol = round(sum(current_theme_pct.get(name, 0.0) for name in high_vol_themes), 2)
-            new_high_vol = round(sum(new_theme_pct.get(name, 0.0) for name in high_vol_themes), 2)
-            if current_high_vol > max_high_volatility_theme_pct + 1e-9 and new_high_vol > current_high_vol + 1e-9:
-                reasons.append("high_volatility_theme_worsens_overweight")
-        fund_code = str(candidate.get("fund_code", "") or "unknown")
-        if new_fund_pct.get(fund_code, 0.0) > current_fund_pct.get(fund_code, 0.0) + 1e-9:
-            new_top3_fund = sum(sorted((max(0.0, value) for value in new_fund_pct.values()), reverse=True)[:3])
-            current_top3_fund = sum(sorted((max(0.0, value) for value in current_fund_pct.values()), reverse=True)[:3])
-            if new_top3_fund > top3_fund_limit_pct + 1e-9:
-                reasons.append("top3_fund_limit")
-            if current_top3_fund > top3_fund_limit_pct + 1e-9 and new_top3_fund > current_top3_fund + 1e-9:
-                reasons.append("top3_fund_worsens_overweight")
-        company = str(candidate.get("management_company", "") or "unknown")
-        if company == "unknown":
-            continue
-        if new_company_pct.get(company, 0.0) > max_single_company_pct + 1e-9:
+    def high_vol(weights):
+        return sum(weights.get(name, 0) for name in high_vol_themes)
+    if worsens(high_vol(current_theme_pct), high_vol(new_theme_pct), max_high_volatility_theme_pct):
+        reasons.append("high_volatility_theme_worsens_overweight")
+    def top_three(weights):
+        return sum(sorted(weights.values(), reverse=True)[:3])
+    if worsens(top_three(current_fund_pct), top_three(new_fund_pct), top3_fund_limit_pct):
+        reasons.append("top3_fund_limit")
+    for company, value in new_company_pct.items():
+        if company != "unknown" and worsens(current_company_pct.get(company, 0), value, max_single_company_pct):
             reasons.append(f"single_management_company_limit:{company}")
-        if current_company_pct.get(company, 0.0) > max_single_company_pct + 1e-9 and new_company_pct.get(company, 0.0) > current_company_pct.get(company, 0.0) + 1e-9:
-            reasons.append(f"management_company_worsens_overweight:{company}")
     return reasons
 
 
@@ -220,6 +226,8 @@ def optimize_portfolio_actions(
     gross_trade_budget: float,
     net_buy_budget: float,
     max_actions: int,
+    external_flows: bool = False,
+    cash_position: dict | None = None,
 ) -> dict[str, Any]:
     normalized_candidates: list[dict[str, Any]] = []
     for candidate in candidates:
@@ -254,6 +262,7 @@ def optimize_portfolio_actions(
                 current_theme_values=current_theme_values,
                 current_fund_values=current_fund_values,
                 current_company_values=current_company_values,
+                external_flows=external_flows, cash_position=cash_position,
                 total_value=total_value,
             )
             reasons: list[str] = []
@@ -318,6 +327,7 @@ def optimize_portfolio_actions(
         current_theme_values=current_theme_values,
         current_fund_values=current_fund_values,
         current_company_values=current_company_values,
+        external_flows=external_flows, cash_position=cash_position,
         total_value=total_value,
     )
     remaining_gross = round(max(0.0, gross_trade_budget - best_metrics["gross_trade"]), 2)

@@ -197,6 +197,15 @@ def _existing_record_result(agent_home: Path, item: dict[str, Any], *, result_ke
     existing_item, path = existing
     if _record_identity_digest(existing_item) != _record_identity_digest(item):
         raise ValueError("trade_id already exists with a different execution payload")
+    # The trade file can have committed before the portfolio write. Resume that
+    # exact operation under the portfolio lock, guarded by its durable simulation id.
+    if (existing_item.get("simulation_track") == "user_simulation"
+            and existing_item.get("simulation_status") == "simulated"
+            and existing_item.get("is_simulation") and not existing_item.get("portfolio_applied_at")):
+        applied = apply_user_simulation_trade_to_portfolio(agent_home, _with_source_path(agent_home, existing_item, path))
+        existing_item["portfolio_applied_at"] = timestamp_now()
+        existing_item["portfolio_simulation_event_path"] = applied.get("simulation_event_path", "")
+        _update_actual_trade_record(agent_home, existing_item)
     return {
         "ok": True,
         result_key: existing_item,
@@ -1200,8 +1209,10 @@ def sync_configured_simulated_dca(agent_home: Path, report_date: str | None = No
         code = str(fund.get("fund_code", "") or "")
         if amount <= 0 or not code:
             continue
-        if fund.get("allow_trade") is False:
-            skipped.append({"fundCode": code, "reason": "trade_disabled"})
+        from trade_constraints import trade_block_reason, with_product_status
+        blocked = trade_block_reason(with_product_status(agent_home, fund, as_of), "dca")
+        if blocked:
+            skipped.append({"fundCode": code, "reason": blocked})
             continue
         trade_id = f"configured_dca_{as_of}_{code}"
         try:

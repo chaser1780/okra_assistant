@@ -8,6 +8,8 @@ past artifacts are needed.
 
 ## Current Entrypoints
 
+- [0.2.2 可信研究与风控实施方案](0.2.2-可信研究与风控实施方案.md) covers the release baseline, change sequence, tests, rollback and research limits.
+
 - `README.md`: project overview, canonical product loops, active CLI/API/UI entrypoints.
 - `project.toml`: project metadata and current desktop/API/today-analysis/long-memory entrypoints.
 - `docs/modern_workbench.md`: current React + Tauri workbench, local API surface, runtime behavior.

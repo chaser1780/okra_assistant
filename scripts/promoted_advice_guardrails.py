@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import argparse
+import math
+
+from common import fund_profile_path, load_json_if_exists
 
 from common import committee_decision_bundle_path, dump_json, ensure_layout, llm_advice_path, llm_raw_path, load_json, load_portfolio, load_strategy, resolve_agent_home, resolve_date, timestamp_now, validated_advice_path
 from decision_ledger import build_and_write_decisions
 from models import FinalAdvice, PortfolioFund, PortfolioState, ValidatedAction, ValidatedAdvice
 from portfolio_exposure import analyze_portfolio_exposure, infer_strategy_bucket, infer_theme_family
 from portfolio_optimizer import optimize_portfolio_actions
-from trade_constraints import build_trade_constraints
+from trade_constraints import build_trade_constraints, trade_block_reason, with_product_status
 
 
 def clamp(value: float, lower: float = 0.0, upper: float = 100.0) -> float:
@@ -170,7 +173,13 @@ def build_candidate(
 
     current_value = float(fund.get("current_value", 0.0) or 0.0)
     cap_value = float(fund.get("cap_value", strategy["tactical"]["default_cap_value"]) or strategy["tactical"]["default_cap_value"])
-    available_to_sell = float(constraint.get("available_to_sell", current_value) or current_value)
+    if trade_block_reason(fund, action) or not math.isfinite(current_value) or current_value < 0:
+        return None
+    raw_available = constraint.get("available_to_sell")
+    if action != "add" and (isinstance(raw_available, bool) or not isinstance(raw_available, (int, float))
+                            or not math.isfinite(raw_available) or raw_available <= 0):
+        return None
+    available_to_sell = min(current_value, float(raw_available)) if action != "add" else 0.0
     allow_full_exit = bool(strategy["portfolio"].get("allow_full_exit", True))
 
     # simulation_v2：LLM 只给方向+size_tier，金额 = 冻结 basis × tier（不套固定 max_add/reduce、不套100粒度）。
@@ -230,7 +239,16 @@ def build_candidate(
             constraint_hits.append("sellable_amount_or_granularity")
             validation_notes.append("Candidate removed before optimizer because sellable amount fell below executable size.")
 
-    if normalized_amount <= 0:
+    if not math.isfinite(requested_amount) or not math.isfinite(normalized_amount) or normalized_amount <= 0:
+        return None
+    if action == "add":
+        limit = fund.get("purchase_limit")
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, (int, float))
+                                  or not math.isfinite(limit) or normalized_amount > limit):
+            return None
+        if "限制大额" in str(fund.get("purchase_status")) and limit is None:
+            validation_notes.append("产品限制大额申购，未取得额度，模拟金额须人工核对。")
+    if action != "add" and not allow_full_exit and normalized_amount >= current_value:
         return None
 
     transaction_cost_amount = 0.0
@@ -330,6 +348,13 @@ def build_validated_payload(
     advice = advice or load_json(llm_advice_path(agent_home, report_date))
     llm_raw = llm_raw or (load_json(llm_raw_path(agent_home, report_date)) if llm_raw_path(agent_home, report_date).exists() else {})
     committee_bundle = committee_bundle if committee_bundle is not None else (load_json(committee_decision_bundle_path(agent_home, report_date)) if committee_decision_bundle_path(agent_home, report_date).exists() else {})
+    profiles = load_json_if_exists(fund_profile_path(agent_home, report_date))
+    by_code = {row["fund_code"]: row for row in profiles.get("items", []) if row.get("fund_code")}
+    # Enrich only the decision snapshot. Never persist provider metadata as a trade.
+    portfolio = {**portfolio, "funds": [
+        {**with_product_status(agent_home, fund, report_date), "fund_profile": {**(fund.get("fund_profile") or {}), **by_code.get(fund["fund_code"], {})}}
+        for fund in portfolio["funds"]
+    ]}
     constraint_map = build_trade_constraints(agent_home, portfolio, report_date)
     previous_actions = previous_actions if previous_actions is not None else previous_validated_by_code(agent_home, report_date)
     # simulation_v2：basis 应在 run_chain 起点（决策前）冻结并贯穿；未传入才在此兜底冻结。
@@ -352,8 +377,8 @@ def build_validated_payload(
     exposure = analyze_portfolio_exposure(portfolio, strategy)
     allocation_plan = exposure.get("allocation_plan", {})
     current_bucket_pct = allocation_plan.get("current_pct", {})
-    max_single_theme_family_pct = float(allocation_plan.get("max_single_theme_family_pct", 30.0) or 30.0)
-    max_high_volatility_theme_pct = float(allocation_plan.get("max_high_volatility_theme_pct", 45.0) or 45.0)
+    max_single_theme_family_pct = float(allocation_plan.get("max_single_theme_family_pct", 30.0))
+    max_high_volatility_theme_pct = float(allocation_plan.get("max_high_volatility_theme_pct", 45.0))
     total_value = float(exposure.get("total_value", 0.0) or 0.0)
 
     decisions = {item["fund_code"]: item for item in advice.get("fund_decisions", []) if item.get("fund_code")}
@@ -393,6 +418,7 @@ def build_validated_payload(
 
     fixed_dca_total = 0.0
     available_cash_hub = 0.0
+    cash_position = None
 
     for fund in portfolio["funds"]:
         model = decisions.get(
@@ -429,6 +455,14 @@ def build_validated_payload(
                 )
             )
             continue
+        requested = "scheduled_dca" if fund["role"] == "core_dca" else model.get("action", "hold")
+        if requested in {"add", "reduce", "switch_out", "scheduled_dca"}:
+            reason = trade_block_reason(fund, requested)
+            if reason:
+                held = default_hold(fund, reason)
+                held["constraint_hits"] = [reason]
+                hold_actions.append(held)
+                continue
         if fund["role"] == "core_dca":
             amount = float(fund.get("fixed_daily_buy_amount", strategy["core_dca"]["amount_per_fund"]))
             fixed_dca_total += amount
@@ -444,6 +478,9 @@ def build_validated_payload(
             )
             continue
         if fund["role"] == "cash_hub":
+            cash_position = {"fund_code": fund["fund_code"], "strategy_bucket": infer_strategy_bucket(fund),
+                             "theme_family": infer_theme_family(fund),
+                             "management_company": fund["fund_profile"].get("management_company") or fund.get("management_company") or "unknown"}
             floor = float(strategy["portfolio"]["cash_hub_floor"])
             locked_amount = max(float(fund.get("locked_amount", 0.0) or 0.0), float(constraint.get("locked_amount", 0.0) or 0.0))
             available_cash_hub = max(0.0, float(fund.get("current_value", 0.0) or 0.0) - floor - locked_amount)
@@ -545,7 +582,6 @@ def build_validated_payload(
 
     # simulation_v2 (virtual_external_flows)：funding_mode 显式跳过 cash/gross/net 固定预算；
     # math.inf 仅内部参与 optimizer 比较，不写入产物。仍保留可卖额、非负、产品限制与集中度风险解释。
-    import math
     if v2:
         remaining_gross_trade_budget = math.inf
         remaining_net_buy_budget = math.inf
@@ -560,7 +596,8 @@ def build_validated_payload(
         [candidate for _, _, candidate in candidate_pairs],
         strategy_bucket_summary=exposure.get("by_strategy_bucket", []),
         current_theme_family_summary=exposure.get("by_theme_family", []),
-        current_fund_summary=exposure.get("fund_summary", []),
+        current_fund_summary=exposure["fund_summary"],
+        external_flows=v2, cash_position=cash_position,
         current_management_company_summary=exposure.get("by_management_company", []),
         current_bucket_pct=current_bucket_pct,
         max_single_theme_family_pct=max_single_theme_family_pct,
@@ -707,6 +744,10 @@ def build_validated_payload(
         "tactical_actions": tactical_actions,
         "hold_actions": hold_actions,
     }
+    unknown = next((x for x in exposure["by_management_company"] if x["name"] == "unknown"), {})
+    payload["optimization_summary"]["unknown_company_weight_pct"] = unknown.get("weight_pct", 0.0)
+    if unknown.get("value", 0) > 0:
+        payload["optimization_summary"].setdefault("notes", []).append("部分基金缺少管理公司，管理公司限额只能核验已知部分。")
     # 决策规则开关产物字段（纯新增；mode=legacy 且无回退时不写任何键，保证逐字节等价）。
     if rule_mode == "quant_v2":
         payload["decision_rule_mode"] = "quant_v2"

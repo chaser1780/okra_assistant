@@ -1,6 +1,6 @@
 [package]
 name = "okra-workbench"
-version = "0.2.1"
+version = "0.2.2"
 description = "OKRA modern financial workbench"
 authors = ["qmq"]
 edition = "2021"

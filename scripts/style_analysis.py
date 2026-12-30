@@ -9,6 +9,8 @@ CLI（main、db 读写）由 WP-C 在本文件内追加；此处保留 main() �
 
 from __future__ import annotations
 
+import os
+
 from typing import Any, Iterable, Sequence
 
 from quant_runtime import require_quant
@@ -172,6 +174,7 @@ def main() -> None:  # pragma: no cover — WP-C 在此实现 CLI
     payload: dict[str, object] = {
         "schema_version": "quant.v1",
         "kind": "style_exposure",
+        "run_id": os.environ.get("OKRA_ANALYSIS_RUN_ID", ""),
         "report_date": report_date,
         "generated_at": timestamp_now(),
         "status": "ok",
@@ -229,7 +232,8 @@ def main() -> None:  # pragma: no cover — WP-C 在此实现 CLI
             if len(common_dates) < len(style_keys) + 1:
                 payload["warnings"].append(f"insufficient_common_obs:{code}:{len(common_dates)}")
                 continue
-            fund_returns = [next(r["ret"] for r in fund_rows if r["date"] == d) for d in common_dates]
+            returns_map = {r["date"]: r["ret"] for r in fund_rows}
+            fund_returns = [returns_map[d] for d in common_dates]
             matrix = [[series_by_key[key][d] for key in style_keys] for d in common_dates]
             try:
                 result = rbsa(fund_returns, matrix, style_keys)
@@ -242,7 +246,8 @@ def main() -> None:  # pragma: no cover — WP-C 在此实现 CLI
             payload["funds"][code] = {
                 "fund_name": fund.get("name", ""),
                 "weights": result["weights"],
-                "dominant_style": dominant,
+                "dominant_style": dominant if result["r2"] > 0 else None,
+                "fit_status": "ok" if result["r2"] > 0 else "insufficient_fit",
                 "r2": result["r2"],
                 "residual_vol": result["residual_vol"],
                 "n": result["n"],

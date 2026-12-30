@@ -18,11 +18,12 @@ def _run_script(script_name: str, *args: str) -> None:
     subprocess.run(command, check=True)
 
 
-def collect_reviews(agent_home: Path, review_date: str) -> list[dict]:
+def collect_reviews(agent_home: Path, review_date: str, jobs=None) -> list[dict]:
     from common import execution_review_result_path, load_json, review_result_path
 
     items: list[dict] = []
-    jobs = due_review_jobs(agent_home, review_date)
+    if jobs is None:
+        jobs = due_review_jobs(agent_home, review_date)
     for job in jobs:
         horizon = int(job.get("horizon", 0) or 0)
         base_date = str(job.get("base_date", "") or "")
@@ -87,7 +88,7 @@ def main() -> None:
                 "execution",
             )
 
-    review_batches = collect_reviews(agent_home, review_date)
+    review_batches = collect_reviews(agent_home, review_date, jobs)
     cycle_summary, ledger, memory = run_learning_sync(agent_home, review_date, review_batches)
     written = write_learning_artifacts(agent_home, review_date, cycle_summary, ledger, memory, review_batches)
     print(f">>> LEARNING_CYCLE_DONE date={review_date} batches={len(review_batches)}", flush=True)

@@ -458,7 +458,19 @@ def _advice_review_batches(review_batches: list[dict[str, Any]]) -> list[dict[st
 def run_learning_sync(agent_home: Path, review_date: str, review_batches: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     ledger = load_memory_ledger(agent_home)
     memory = load_long_memory_compat_view(agent_home)
-    advice_batches = _advice_review_batches(review_batches)
+    advice_batches = []
+    applied = set(ledger.get("applied_review_batches", []))
+    for batch in _advice_review_batches(review_batches):
+        if batch.get("learning_eligible") is False:
+            continue
+        if batch.get("analysis_run_id"):
+            key = f"{batch['analysis_run_id']}:{batch.get('horizon')}"
+            if key in applied:
+                continue
+            applied.add(key)
+        advice_batches.append(batch)
+    if applied:
+        ledger["applied_review_batches"] = sorted(applied)
     support_counter, contradiction_counter, watchouts = _batch_rule_events(advice_batches)
     now = _now()
 

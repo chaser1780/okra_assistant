@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from common import SHANGHAI_TZ, dump_json, file_lock, is_trading_day, load_json, lock_path, process_matches_project, timestamp_now, trading_calendar_status, trading_calendar_update_state_path
+from common import SHANGHAI_TZ, dump_json, file_lock, is_trading_day, load_json, load_project_toml, lock_path, process_matches_project, timestamp_now, trading_calendar_status, trading_calendar_update_state_path
 from data_contracts import build_data_context, normalize_evidence_refs
 from execution_sync import (
     apply_saved_reconciliation,
@@ -652,6 +652,10 @@ class ExecutionController:
         _reject_shadow_mutation_payload(payload, endpoint="execution confirmation update")
         as_of = str(payload.get("date") or payload.get("asOf") or "") or None
         return _to_jsonable(update_pending_confirmations(self.home, as_of))
+
+
+# Bind to the deployed code at process start, independent of the selected data directory.
+APP_VERSION = load_project_toml(Path(__file__).resolve().parents[1]).get("project", {}).get("version", "unknown")
 
 
 class PageService:
@@ -1389,6 +1393,7 @@ class PageService:
                 pass
         return {
             "sourceHealth": source_health_payload,
+            "appVersion": APP_VERSION,
             "preflightStatus": (state.get("summary", {}) or {}).get("preflight_status", ""),
             "settings": state.get("settings", {}) or {},
             "llmRuntime": {

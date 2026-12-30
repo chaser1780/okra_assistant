@@ -227,7 +227,7 @@ export const portfolioSchema = z.object({
     periodEnd: z.string(),
     cashflowCount: z.number(),
     twr: z.object({ available: z.boolean(), returnPct: financialNumberSchema }),
-    mwr: z.object({ available: z.boolean(), returnPct: financialNumberSchema }),
+    mwr: z.object({ available: z.boolean(), returnPct: financialNumberSchema, periodReturnPct: financialNumberSchema.optional() }),
     cashflowAdjustedDrawdown: z.object({
       available: z.boolean(),
       currentPct: financialNumberSchema,
@@ -593,6 +593,7 @@ export const ragRuntimeSchema = z.object({
 }).passthrough();
 
 export const systemSchema = z.object({
+  appVersion: z.string().optional(),
   sourceHealth: unknownRecordSchema.optional(),
   preflightStatus: z.string().optional(),
   settings: unknownRecordSchema.optional(),

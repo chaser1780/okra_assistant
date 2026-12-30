@@ -1,6 +1,6 @@
 [project]
 name = "okra-assistant"
-version = "0.2.1"
+version = "0.2.2"
 description = "OKRA desktop-first fund analysis assistant"
 requires-python = ">=3.11"
 dependencies = [

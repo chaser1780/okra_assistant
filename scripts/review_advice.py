@@ -16,6 +16,10 @@ from common import (
     load_json,
     load_portfolio,
     load_watchlist,
+    load_benchmark_mappings,
+    load_json_if_exists,
+    add_trading_days,
+    TradingCalendarUnavailableError,
     parse_date_text,
     quote_path,
     resolve_agent_home,
@@ -23,6 +27,7 @@ from common import (
     review_result_path,
     validated_advice_path,
 )
+from research_policy import clean_snapshot, verified_publication
 from rag_profile_evidence import build_review_evidence_pack
 from trade_constraints import build_trade_constraints
 
@@ -121,21 +126,23 @@ def latest_nav_item_on_or_before(items: list[dict], target_date: str) -> dict | 
 
 
 def official_period_return(nav_history_items: list[dict], base_date: str, review_date: str) -> tuple[float | None, str, str]:
+    if not base_date or not review_date:
+        return None, "", ""
     start_item = latest_nav_item_on_or_before(nav_history_items, base_date)
     end_item = latest_nav_item_on_or_before(nav_history_items, review_date)
     start_date = (start_item or {}).get("date", "")
     end_date = (end_item or {}).get("date", "")
-    if not start_item or not end_item:
+    if not start_item or not end_item or start_date != base_date or end_date != review_date:
         return None, start_date, end_date
     return interval_return(nav_history_items, start_date, end_date, digits=2), start_date, end_date
 
 
 def evaluation_return_pct(horizon: int, actual_day_change_pct: float | None, period_return_pct: float | None) -> tuple[float | None, str]:
-    if int(horizon or 0) > 0 and period_return_pct is not None:
-        return period_return_pct, "period_return"
-    if actual_day_change_pct is not None:
-        return actual_day_change_pct, "review_day_change"
-    return period_return_pct, "period_return" if period_return_pct is not None else "unknown"
+    if int(horizon or 0) <= 0:
+        return None, "observation_only"
+    if period_return_pct is None:
+        return None, "pending_nav"
+    return period_return_pct, "period_return"
 
 
 def classify_diagnostic(
@@ -273,8 +280,10 @@ def build_review_items(
         signal_proxy = proxies.get(code, {}).get("change_pct")
         signal_reference = signal_reference_change_pct(signal_estimate, signal_proxy)
         constraint = constraint_map.get(code, {})
-        period_return_pct, period_start_date, period_end_date = official_period_return(nav_history_by_code.get(code, []), base_date, review_date)
-        benchmark_period_return, benchmark_start_date, benchmark_end_date = official_period_return(benchmark_history_by_code.get(code, []), base_date, review_date)
+        start = item.get("window_start", base_date)
+        end = item.get("window_end", review_date)
+        period_return_pct, period_start_date, period_end_date = official_period_return(nav_history_by_code.get(code, []), start, end)
+        benchmark_period_return, benchmark_start_date, benchmark_end_date = official_period_return(benchmark_history_by_code.get(code, []), start, end)
         evaluation_return, evaluation_basis = evaluation_return_pct(horizon, actual_day_change, period_return_pct)
         outcome = classify_outcome(item["action"], evaluation_return)
         baseline = compare_against_no_trade(item["action"], evaluation_return)
@@ -386,14 +395,38 @@ def main() -> None:
     estimates = {item["fund_code"]: item for item in review_estimate.get("items", [])}
     proxies = {item["proxy_fund_code"]: item for item in review_proxy.get("proxies", [])}
 
+    run_id = ""
+    eligible = False
     if args.source == "advice":
+        from trade_lifecycle import effective_trade_date, fund_lifecycle_overrides
         advice = load_json(validated_advice_path(agent_home, base_date))
         source_items = advice_source_items(advice)
+        run_id = advice.get("analysis_run_id", "")
+        run = load_json_if_exists(agent_home / "db" / "phase8" / "promoted_runs" / f"{base_date}.json")
+        publication = verified_publication(base_date, run, advice)
+        published = publication.isoformat() if publication else ""
+        valid_run = bool(publication)
+        eligible = valid_run and clean_snapshot(run)
+        if run_id and args.horizon > 0:
+            for item in source_items:
+                item.update(window_start="", window_end="")
+                if not valid_run:
+                    continue
+                fund = fund_lifecycle_overrides(agent_home, item["fund_code"])
+                try:
+                    start = effective_trade_date(base_date, published[11:16],
+                                                 cutoff_time=fund.get("cutoff_time") or "15:00", agent_home=agent_home)
+                    end = add_trading_days(agent_home, start, args.horizon)
+                except TradingCalendarUnavailableError:
+                    continue
+                if end <= review_date:
+                    item.update(window_start=start, window_end=end)
     else:
         source_items = execution_source_items(agent_home, base_date)
 
     nav_history_by_code = {}
     benchmark_history_by_code = {}
+    mappings = load_benchmark_mappings(agent_home).get("fund_benchmarks", {})
     for item in source_items:
         code = item.get("fund_code", "")
         if not code:
@@ -401,7 +434,8 @@ def main() -> None:
         history_path = fund_nav_history_path(agent_home, code)
         if history_path.exists():
             nav_history_by_code[code] = load_json(history_path).get("items", []) or []
-        bm_name = watchlist.get(code, {}).get("benchmark", "")
+        mapping = mappings.get(code) or {}
+        bm_name = mapping.get("benchmark_key") or mapping.get("proxy_symbol") or watchlist.get(code, {}).get("benchmark", "")
         if bm_name:
             bm_path = benchmark_history_path(agent_home, bm_name)
             if bm_path.exists():
@@ -427,6 +461,11 @@ def main() -> None:
         "base_date": base_date,
         "review_date": review_date,
         "horizon": args.horizon,
+        "analysis_run_id": run_id,
+        "learning_eligible": eligible and args.horizon > 0 and bool(items) and all(
+            i["evaluation_return_pct"] is not None and not i["benchmark_signal_gap"] for i in items),
+        "settlement_status": ("observation_only" if args.horizon == 0 else
+                              "pending_nav" if any(i["evaluation_return_pct"] is None for i in items) else "settled"),
         "summary": {
             "supportive": outcome_counter.get("supportive", 0),
             "adverse": outcome_counter.get("adverse", 0),

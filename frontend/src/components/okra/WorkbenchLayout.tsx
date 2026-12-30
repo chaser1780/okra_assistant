@@ -2,6 +2,7 @@ import { Activity, BarChart3, BrainCircuit, ChevronRight, Gauge, Moon, Newspaper
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import type { SystemPayload } from "../../lib/types";
+import { useDesktopRelease } from "../../lib/desktopRuntime";
 import { freshnessLabel } from "../../lib/display";
 import { getTodayAnalysisRuntime, getTodayAnalysisSystem, runtimeStatusMeta } from "../../lib/todayAnalysis";
 import { Button } from "../ui";
@@ -89,6 +90,7 @@ export function WorkbenchLayout({
 }) {
   const label = navGroups.flatMap((group) => group.items).find((item) => item.key === page)?.label ?? "基金详情";
   const context = `当前页面：${label}。查看日期：${selectedDate || "暂无"}`;
+  const release = useDesktopRelease(system?.appVersion);
   const todayAnalysis = getTodayAnalysisSystem(system);
   const hasRunToday = Boolean(todayAnalysis?.hasRunToday ?? todayAnalysis?.todayDecisionExists);
   const runtime = getTodayAnalysisRuntime(system);
@@ -140,6 +142,12 @@ export function WorkbenchLayout({
             <div className="text-2xl font-black tracking-wide text-slate-50">OKRA</div>
           </div>
           <div className="mt-2 text-[11px] font-semibold tracking-wide text-slate-500">组合研究与策略实验终端</div>
+          {release.desktopReady && (
+            <div className={system && release.mismatched ? "mt-1 text-xs text-amber-300" : "mt-1 text-xs text-slate-400"}>
+              桌面 {release.runtime.version} · 后端 {system ? system.appVersion || "未知" : "连接中"}
+              {system && release.mismatched && <span className="block">请在运行中心核对版本</span>}
+            </div>
+          )}
         </div>
         <nav className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:block">
           {navGroups.map((group) => (

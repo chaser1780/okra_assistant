@@ -4,20 +4,22 @@
 
 对 watchlist 每只基金同时给出：
 - legacy：当日正式链路旧规则档位。读取优先级（按运行时点）：
-  1) db/validated_advice/<date>.json（链路已跑过的重跑场景）；
-  2) db/action_tickets/<date>.json（链路内部已生成 ticket）；
-  3) db/daily_scores/<date>.json（正常时点：score_funds 已跑、链路未跑）——
+  1) 自动管道先保持 pending_validation，正式链完成后按运行号回填；单独 CLI 的回退值仅供定位，不参与比较。
+  2) db/validated_advice/<date>.json（已校验建议）；
+  3) db/action_tickets/<date>.json（链路内部已生成 ticket）；
+  4) db/daily_scores/<date>.json（正常时点：score_funds 已跑、链路未跑）——
      score>=70 -> add/medium；>=55 -> observe/none；>=40 -> reduce/small；否则 avoid/none。
 - quant_v2：R1 quant_score + R6 置信度门控决定方向与档位（small/medium/large/none，比例不动），
   叠加 R4 BL 隐含方向阈值与 R8 vol_target_scale（portfolio_models 未就绪时 scale=1.0 并标注）。
 
 档位规则（config/quant.toml [decision] / [r6_confidence]）：
-  score>=large_min -> large；>=medium_min -> medium；>=small_min -> small；否则 none；
+  加仓强度取原分，减仓强度取 small_min + reduce_score - score，均按相同区间分档。
   再按 R6 置信度封顶（high=large / medium=medium / low=small / unavailable=none）。
 """
 from __future__ import annotations
 
 import argparse
+import os
 import math
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -42,6 +44,7 @@ from common import (
     timestamp_now,
     validated_advice_path,
 )
+from quant_decision_rules import read_quant_evidence
 from quant_decision_rules import load_decision_mode, load_quant_config, notch_down
 from fund_returns import wealth_series
 
@@ -285,7 +288,7 @@ def _legacy_from_validated(validated: dict[str, Any], fund_code: str) -> dict[st
         for item in validated.get(section, []) or []:
             if str(item.get("fund_code", "") or "") != fund_code:
                 continue
-            action = str(item.get("model_action", item.get("validated_action", "hold")) or "hold")
+            action = str(item.get("validated_action") or "hold")
             tier = str(item.get("size_tier", "none") or "none")
             if tier not in _TIER_RANK:
                 tier = "none"
@@ -391,17 +394,22 @@ def quant_side(
         direction = "reduce"
     else:
         direction = "hold"
-    if score >= float(decision_cfg["large_min"]):
+    # Measure bearish strength below the sell threshold, using the existing tier spacing.
+    strength = (float(decision_cfg["small_min"]) + float(decision_cfg["reduce_score"]) - score
+                if direction == "reduce" else score)
+    if strength >= float(decision_cfg["large_min"]):
         tier = "large"
-    elif score >= float(decision_cfg["medium_min"]):
+    elif strength >= float(decision_cfg["medium_min"]):
         tier = "medium"
-    elif score >= float(decision_cfg["small_min"]):
+    elif strength >= float(decision_cfg["small_min"]):
         tier = "small"
     else:
         tier = "none"
     if direction == "hold":
         tier = "none"
     confidence, confidence_reason = _r6_confidence(manager_entry)
+    if direction == "add" and manager_entry and float(manager_entry.get("alpha_annual") or 0) < 0:
+        confidence, confidence_reason = "low", "negative_alpha_no_buy_upgrade"
     reasons.append(f"r6_confidence={confidence}({confidence_reason})")
     ceiling = str(r6_cfg.get(confidence, "none") or "none")
     if _TIER_RANK.get(tier, 0) > _TIER_RANK.get(ceiling, 0):
@@ -460,8 +468,8 @@ def build_decision_shadow(agent_home: Path, report_date: str) -> dict[str, Any]:
     cfg = load_quant_config(agent_home)
     active_mode = load_decision_mode(agent_home)
     watchlist = load_watchlist(agent_home)
-    quant_metrics = load_json_if_exists(quant_metrics_path(agent_home, report_date))
-    manager_ability = load_json_if_exists(manager_ability_path(agent_home, report_date))
+    quant_metrics = read_quant_evidence(quant_metrics_path(agent_home, report_date), report_date)
+    manager_ability = read_quant_evidence(manager_ability_path(agent_home, report_date), report_date)
     metrics_funds = (quant_metrics.get("funds", {}) or {}) if isinstance(quant_metrics, dict) else {}
     ability_funds = (manager_ability.get("funds", {}) or {}) if isinstance(manager_ability, dict) else {}
 
@@ -472,7 +480,8 @@ def build_decision_shadow(agent_home: Path, report_date: str) -> dict[str, Any]:
         code = str(fund.get("code", "") or "")
         if not code:
             continue
-        legacy = legacy_side(agent_home, report_date, code)
+        legacy = ({"direction": "unknown", "size_tier": "none", "source": "pending_validation"}
+                  if os.environ.get("OKRA_ANALYSIS_RUN_ID") else legacy_side(agent_home, report_date, code))
         quant = quant_side(metrics_funds.get(code), ability_funds.get(code), cfg)
         raw[code] = {"fund": fund, "legacy": legacy, "quant": quant}
         confidence = str(quant.get("confidence", "unavailable"))
@@ -503,6 +512,8 @@ def build_decision_shadow(agent_home: Path, report_date: str) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "schema_version": "quant.v1",
         "kind": "decision_shadow",
+        "run_id": os.environ.get("OKRA_ANALYSIS_RUN_ID", ""),
+        "comparison_stage": "pending_validation",
         "report_date": report_date,
         "generated_at": timestamp_now(),
         "status": "ok",
@@ -528,17 +539,14 @@ def build_decision_shadow(agent_home: Path, report_date: str) -> dict[str, Any]:
                 r8_scale=r8_scale,
             )
         legacy = entry["legacy"]
-        legacy_bullish = legacy["direction"] in {"add", "switch_in"}
-        legacy_bearish = legacy["direction"] in {"reduce", "switch_out"}
-        quant_bullish = quant["direction"] == "add"
-        quant_bearish = quant["direction"] == "reduce"
-        agree = (legacy_bullish and quant_bullish) or (legacy_bearish and quant_bearish) or (not legacy_bullish and not legacy_bearish and not quant_bullish and not quant_bearish)
         payload["funds"][code] = {
             "fund_name": fund.get("name", ""),
             "category": fund.get("category", "unknown"),
             "legacy": legacy,
             "quant_v2": quant,
-            "agree": agree,
+            "agree": None,
+            "comparable": False,
+            "comparison_reason": "pending_validation",
             "status": "ok" if quant.get("available") else "unavailable",
         }
     if not payload["funds"]:

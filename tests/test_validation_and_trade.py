@@ -23,7 +23,7 @@ class ValidationAndTradeTests(unittest.TestCase):
     def tearDown(self):
         self.agent.cleanup()
 
-    def build_portfolio(self):
+    def build_portfolio(self, *, diversified=False):
         portfolio = {
             "portfolio_name": "测试组合",
             "as_of_date": "2026-03-10",
@@ -102,6 +102,11 @@ class ValidationAndTradeTests(unittest.TestCase):
                 },
             ],
         }
+        if diversified:
+            # Let the tests of sizing, ranking and linkage clear the 30% / 45% caps.
+            portfolio["funds"].extend(dict(portfolio["funds"][-1], fund_code=f"BOND{i}",
+                                            style_group=f"other{i}") for i in range(8))
+            portfolio["total_value"] += 1600
         self.agent.write_json("config/portfolio.json", portfolio)
         self.agent.write_json(
             "config/watchlist.json",
@@ -117,7 +122,7 @@ class ValidationAndTradeTests(unittest.TestCase):
         )
 
     def test_promoted_guardrails_clamps_add_and_preserves_dca(self):
-        self.build_portfolio()
+        self.build_portfolio(diversified=True)
         self.agent.write_json(
             "db/llm_advice/2026-03-10.json",
             {
@@ -180,7 +185,7 @@ class ValidationAndTradeTests(unittest.TestCase):
         self.assertEqual(tactical["validated_amount"], 250.0)
 
     def test_promoted_guardrails_uses_portfolio_optimizer_for_competing_candidates(self):
-        self.build_portfolio()
+        self.build_portfolio(diversified=True)
         strategy_path = self.agent.root / "config" / "strategy.toml"
         text = strategy_path.read_text(encoding="utf-8")
         text = text.replace("max_actions_per_day = 3", "max_actions_per_day = 1")
@@ -483,7 +488,7 @@ class ValidationAndTradeTests(unittest.TestCase):
         self.assertTrue(any("锁定期" in note for note in tactical["validation_notes"]))
 
     def test_record_trade_links_suggestion_and_updates_execution_status(self):
-        self.build_portfolio()
+        self.build_portfolio(diversified=True)
         self.agent.write_json(
             "db/llm_advice/2026-03-10.json",
             {

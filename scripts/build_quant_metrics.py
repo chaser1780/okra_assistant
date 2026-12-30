@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+import os
+
 import argparse
 import math
 from pathlib import Path
@@ -73,10 +75,14 @@ def build_quant_metrics(agent_home: Path, report_date: str) -> dict[str, Any]:
     funds: list[dict[str, Any]] = list(watchlist.get("funds", []) or [])
     windows = tuple(int(w) for w in (cfg["windows"].get("profiles") or [63, 126, 252]))
     periods = int(cfg["windows"].get("returns_periods", 252))
+    window = int(cfg["windows"].get("score_window", 252))
+    windows = tuple(sorted(set(windows) | {window}))
+    rf = float(cfg["factor_construction"].get("risk_free_annual", 0.018))
 
     payload: dict[str, Any] = {
         "schema_version": "quant.v1",
         "kind": "quant_metrics",
+        "run_id": os.environ.get("OKRA_ANALYSIS_RUN_ID", ""),
         "report_date": report_date,
         "generated_at": timestamp_now(),
         "status": "ok",
@@ -116,7 +122,7 @@ def build_quant_metrics(agent_home: Path, report_date: str) -> dict[str, Any]:
             else:
                 payload["warnings"].append(f"benchmark_history_missing:{code}:{bench_key}")
         try:
-            profile = fund_risk_profile(nav_rows, bench_rows or None, report_date, windows=windows, periods=periods)
+            profile = fund_risk_profile(nav_rows, bench_rows or None, report_date, windows=windows, periods=periods, rf=rf)
         except Exception as exc:
             payload["warnings"].append(f"risk_profile_failed:{code}:{type(exc).__name__}")
             continue
@@ -130,7 +136,9 @@ def build_quant_metrics(agent_home: Path, report_date: str) -> dict[str, Any]:
             "n_nav": len(nav_rows),
             "risk_profile": profile,
         }
-        overall = profile.get("overall") or {}
+        overall = profile["windows"].get(str(window)) or {}
+        profiles[code]["score_window"] = window
+        profiles[code]["risk_free_annual"] = rf
         sharpe = overall.get("sharpe", overall.get("sharpe_ratio"))
         if sharpe is not None and math.isfinite(float(sharpe)):
             peer_values.setdefault(str(fund.get("category", "unknown") or "unknown"), {})[code] = float(sharpe)
@@ -153,7 +161,8 @@ def build_quant_metrics(agent_home: Path, report_date: str) -> dict[str, Any]:
         category = entry["category"]
         pct_map = (peers_out.get(category, {}) or {}).get("percentile", {}) or {}
         peer_pct = pct_map.get(code)
-        score, notes = _quant_score(entry["risk_profile"], peer_pct, cfg)
+        window_profile = entry["risk_profile"]["windows"].get(str(window)) or {}
+        score, notes = _quant_score({"overall": window_profile}, peer_pct, cfg)
         entry["peer_percentile"] = peer_pct
         entry["quant_score"] = score
         entry["notes"] = notes

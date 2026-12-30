@@ -16,6 +16,7 @@ import json
 import os
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -115,7 +116,8 @@ class TestSwitchPointE2E(unittest.TestCase):
         dump_json(decision_shadow_path(home.root, REPORT_DATE), build_decision_shadow(home.root, REPORT_DATE))
         return home
 
-    def test_legacy_modes_byte_identical(self):
+    @patch("promoted_advice_guardrails.timestamp_now", return_value="2026-10-30T14:00:00+08:00")
+    def test_legacy_modes_byte_identical(self, _clock):
         # (a) 无 decision_rules 段；(b) mode=legacy；(c) OKRA_QUANT_DISABLE=1；(d) shadow 在场 + mode=legacy。
         home = self._shadow_home()
         dumps = []

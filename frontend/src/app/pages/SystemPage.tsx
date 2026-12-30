@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { text } from "../../lib/format";
 import { fieldLabel, freshnessLabel, valueLabel } from "../../lib/display";
-import { buildDesktopRuntimeConfig, getDesktopRuntimeConfig } from "../../lib/desktopRuntime";
+import { useDesktopRelease } from "../../lib/desktopRuntime";
 import { ragRuntimeSchema } from "../../lib/schemas";
 import { runtimeStatusMeta } from "../../lib/todayAnalysis";
 import type { RagRuntimePayload, SimulationPayload, Tone } from "../../lib/types";
@@ -23,24 +23,23 @@ export function SystemPage({ system, summary }: { system: Record<string, unknown
   const sourceHealth = (system.sourceHealth ?? {}) as Record<string, unknown>;
   const simulation = system.simulation as SimulationPayload | undefined;
   const sourceHealthItems = Array.isArray(sourceHealth.items) ? sourceHealth.items as Array<Record<string, unknown>> : [];
-  const [desktopRuntime, setDesktopRuntime] = useState(buildDesktopRuntimeConfig);
+  const appVersion = text(system.appVersion, "未知");
+  const { runtime: desktopRuntime, desktopReady, mismatched } = useDesktopRelease(appVersion);
   const dataFreshness = (system.dataFreshness ?? {}) as Record<string, unknown>;
   const tradingCalendar = (system.tradingCalendar ?? {}) as Record<string, unknown>;
-
-  useEffect(() => {
-    void getDesktopRuntimeConfig().then(setDesktopRuntime);
-  }, []);
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <Card className="lg:col-span-2 p-4">
         <SectionTitle title="桌面连接状态" />
+        {mismatched && <p className="mb-3 text-sm text-amber-300">桌面与后端版本未匹配，请核对 API 目标和运行中的服务。</p>}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <StatusTile label="模式" value={desktopRuntime.mode === "remote" ? "远程" : "本地"} tone={desktopRuntime.mode === "remote" ? "accent" : "success"} />
           <StatusTile label="API 目标" value={desktopRuntime.diagnosticApiBase} tone={desktopRuntime.configured ? "info" : "danger"} />
           <StatusTile label="配置来源" value={runtimeSourceLabel(desktopRuntime.source)} tone={desktopRuntime.configured ? "success" : "warning"} />
           <StatusTile label="桌面版本" value={desktopRuntime.version} tone="neutral" />
-          <StatusTile label="数据 freshness" value={freshnessLabel(dataFreshness.status)} tone={dataFreshness.status === "latest" ? "success" : "warning"} />
+          <StatusTile label="后端版本" value={appVersion} tone={mismatched ? "warning" : desktopReady ? "success" : "neutral"} />
+          <StatusTile label="数据时效" value={freshnessLabel(dataFreshness.status)} tone={dataFreshness.status === "latest" ? "success" : "warning"} />
           <StatusTile label="最近取数" value={String(dataFreshness.latestRetrievedAt ?? "暂无")} tone="info" />
           <StatusTile label="交易日历" value={calendarStatusLabel(tradingCalendar)} tone={calendarStatusTone(tradingCalendar)} />
         </div>

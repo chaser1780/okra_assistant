@@ -38,6 +38,12 @@ export function compactMoney(value: unknown): string {
   return parsed.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
 }
 
+/** Fractions (weights and annualized volatility) have a different scale from *_pct fields. */
+export function fractionPct(value: unknown, digits = 1): string {
+  const parsed = asNullableNumber(value);
+  return parsed === null ? "—" : (parsed * 100).toFixed(digits) + "%";
+}
+
 export function signedPct(value: unknown): string {
   const parsed = asNullableNumber(value);
   if (parsed === null) return "不可用";

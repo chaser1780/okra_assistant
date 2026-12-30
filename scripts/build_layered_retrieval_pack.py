@@ -18,6 +18,7 @@ from layered_context_models import (
     is_available_by_cutoff,
 )
 from long_memory_store import learning_lineage_is_trusted
+from research_policy import eligible_records, visible_memory
 
 
 def retrieval_pack_path(agent_home: Path, report_date: str) -> Path:
@@ -367,10 +368,8 @@ def quant_derived_signals(
                 )
             )
             return None, ""
-        try:
-            payload = load_json_if_exists(artifact_path)
-        except Exception:
-            payload = None
+        from quant_decision_rules import read_quant_evidence
+        payload = read_quant_evidence(artifact_path, report_date)
         if not isinstance(payload, dict) or str(payload.get("status", "") or "") not in {"ok", "degraded"}:
             missing.append(
                 MissingDataItem(
@@ -421,7 +420,7 @@ def quant_derived_signals(
                         as_of_date_value=report_date,
                         available_from=available,
                         status="present",
-                        summary=f"quant_score={fund_entry.get('quant_score')}; sharpe={((fund_entry.get('risk_profile') or {}).get('overall') or {}).get('sharpe_ratio')}; peer_pct={fund_entry.get('peer_percentile')}",
+                        summary=f"quant_score={fund_entry.get('quant_score')}; sharpe={((fund_entry.get('risk_profile') or {}).get('overall') or {}).get('sharpe')}; peer_pct={fund_entry.get('peer_percentile')}",
                         domain="risk",
                         fund_code=fund_code,
                         value={
@@ -438,7 +437,7 @@ def quant_derived_signals(
     style, style_available = _wrap(style_exposure_path(agent_home, report_date), "style_exposure", "R5 style exposure")
     if style is not None:
         fund_entry = (style.get("funds") or {}).get(fund_code)
-        if isinstance(fund_entry, dict):
+        if isinstance(fund_entry, dict) and (fund_entry.get("r2") is None or fund_entry["r2"] > 0):
             available = style_available or fallback_available
             if is_available_by_cutoff(available, decision_cutoff):
                 signals.append(
@@ -451,10 +450,10 @@ def quant_derived_signals(
                         as_of_date_value=report_date,
                         available_from=available,
                         status="present",
-                        summary=f"RBSA dominant={fund_entry.get('dominant_style')}; drift={fund_entry.get('style_drift')}",
+                        summary=f"RBSA dominant={fund_entry.get('dominant_style')}; r2={fund_entry.get('r2')}",
                         domain="style",
                         fund_code=fund_code,
-                        value={"dominant_style": fund_entry.get("dominant_style"), "rbsa": fund_entry.get("rbsa"), "style_drift": fund_entry.get("style_drift")},
+                        value={"dominant_style": fund_entry.get("dominant_style"), "r2": fund_entry.get("r2"), "style_drift": fund_entry.get("drift")},
                         metadata={"quant_kind": "R5"},
                     )
                 )
@@ -476,10 +475,10 @@ def quant_derived_signals(
                         as_of_date_value=report_date,
                         available_from=available,
                         status="present",
-                        summary=f"manager_ability confidence={fund_entry.get('confidence')}; alpha={fund_entry.get('alpha_annualized')}",
+                        summary=f"manager_ability confidence={fund_entry.get('confidence')}; alpha={fund_entry.get('alpha_annual')}",
                         domain="manager",
                         fund_code=fund_code,
-                        value={"confidence": fund_entry.get("confidence"), "alpha_annualized": fund_entry.get("alpha_annualized"), "n": fund_entry.get("n_observations")},
+                        value={"confidence": fund_entry.get("confidence"), "alpha_annual": fund_entry.get("alpha_annual"), "scope": fund_entry.get("attribution_scope"), "n": fund_entry.get("n_observations")},
                         metadata={"quant_kind": "R6"},
                     )
                 )
@@ -501,11 +500,12 @@ def quant_derived_signals(
                         as_of_date_value=str(fund_entry.get("report_disclose_date") or report_date),
                         available_from=available,
                         status="present",
-                        summary=f"holdings HHI={fund_entry.get('industry_hhi')}; top10={fund_entry.get('top10_weight')}; style_consistency={fund_entry.get('rbsa_consistency')}",
+                        summary=f"holdings HHI={fund_entry.get('concentration_hhi')}; top10={fund_entry.get('top10_weight')}; style_consistency={fund_entry.get('rbsa_consistency')}",
                         domain="holdings",
                         fund_code=fund_code,
                         value={
-                            "industry_hhi": fund_entry.get("industry_hhi"),
+                            "concentration_hhi": fund_entry.get("concentration_hhi"),
+                            "disclosure_basis": fund_entry.get("disclose_date_source"),
                             "top10_weight": fund_entry.get("top10_weight"),
                             "rbsa_consistency": fund_entry.get("rbsa_consistency"),
                             "disclose_date": fund_entry.get("report_disclose_date"),
@@ -613,7 +613,7 @@ def memory_items(ticket: dict[str, Any], memory_export: dict[str, Any], report_d
         status = str(item.get("status", "") or "")
         if status in {"archived", "rejected"}:
             continue
-        if not learning_lineage_is_trusted(item):
+        if not visible_memory(item, report_date) or not learning_lineage_is_trusted(item):
             continue
         metadata = item.get("metadata", {}) or {}
         learning_scope = str(item.get("learning_scope", "") or metadata.get("learning_scope", "") or "")
@@ -792,7 +792,10 @@ def build_pack_for_ticket(
         long_text.extend(item for item in rag_items if item.layer == "long_text_evidence")
         anti.extend(item for item in rag_items if item.layer == "anti_pattern")
     missing = missing_data_for_pack(ticket, p_fact, context, report_date) + rag_missing
-    quant_signals, quant_missing = quant_derived_signals(agent_home, ticket, report_date, decision_cutoff)
+    from quant_decision_rules import load_decision_mode
+    quant_signals, quant_missing = [], []
+    if load_decision_mode(agent_home) == "quant_v2":
+        quant_signals, quant_missing = quant_derived_signals(agent_home, ticket, report_date, decision_cutoff)
     pack = RetrievalPack(
         schema_version=SCHEMA_VERSION,
         pack_id=f"pack:{report_date}:{fund_code}:{ticket.get('action_verb')}:001",
@@ -870,6 +873,7 @@ def build_retrieval_pack_artifact(agent_home: Path, report_date: str, *, generat
     validated = load_json_if_exists(validated_path)
     context = load_json_if_exists(context_path)
     memory_export = load_json_if_exists(memory_path)
+    memory_export["items"] = eligible_records(agent_home, memory_export.get("items") or [], report_date)
     generated_at = generated_at or str(action_artifact.get("generated_at", "") or timestamp_now())
     decision_cutoff = decision_cutoff_for(report_date, generated_at, validated)
     root_sources = source_artifacts(agent_home, [action_path, validated_path, portfolio_path, context_path, evidence_path, memory_path])

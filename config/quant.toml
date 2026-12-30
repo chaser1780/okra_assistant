@@ -1,11 +1,11 @@
 # OKRA 量化升级配置（WP-C）。
 # 所有键均为新增；缺省时代码内置同值默认，本文件只是可调旋钮。
-# 约束（契约 §1）：本文件只允许通过 build_decision_shadow.py / promoted_advice_guardrails.py
-# 影响档位；mode=legacy 时该文件对正式链路零影响。
+# 量化证据与档位协调仅在 quant_v2 启用，legacy 进入独立对照。
 
 [windows]
 # 收益周期与风险画像窗口（交易日）。
 returns_periods = 252
+score_window = 252
 profiles = [63, 126, 252]
 
 [style_indices]
@@ -31,7 +31,7 @@ mom_skip = 21              # MOM 跳过最近交易日数
 [factor_model]
 # R3 Fama-French 三因子（fetch_factor_series.py 取数）。
 risk_free_symbol = "cnsc_money"
-lookback = 252
+lookback = 756
 min_obs = 120
 alpha_min_abs = 0.0
 r2_min = 0.0
@@ -54,6 +54,7 @@ reduce_score = 40.0
 large_min = 80.0
 medium_min = 68.0
 small_min = 58.0
+# 减仓以 small_min + (reduce_score - quant_score) 度量强度，只用于对照。
 
 [r6_confidence]
 # manager_ability 置信度 -> quant_v2 允许的最高档位（R6 门控）。

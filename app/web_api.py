@@ -51,7 +51,7 @@ from api_contracts import (
 )
 from decision_support import build_agent_stage_snapshot, summarize_fund_agent_signals, summarize_fund_stage_signals
 from today_orchestrator import AlreadyRunningError
-from web_api_services import ExecutionController, PageService, TaskController
+from web_api_services import APP_VERSION, ExecutionController, PageService, TaskController
 from web_api_format import to_jsonable as _to_jsonable
 from quant_api_service import QuantApiService
 from shadow_review_service import ShadowReviewService
@@ -1130,7 +1130,7 @@ class ContractRequestHandler(RequestHandler):
             elif endpoint_path == "/api/rag/trace":
                 self._send_envelope(self.api.rag_trace((query.get("id") or query.get("traceId") or [""])[0]), page="rag")
             elif endpoint_path == "/api/health":
-                self._send_envelope({"app": "okra-assistant", "version": "v1"}, page="health")
+                self._send_envelope({"app": "okra-assistant", "version": "v1", "appVersion": APP_VERSION}, page="health")
             else:
                 self._send_error(404, "not_found", f"Unknown GET endpoint: {parsed.path}", details={"path": parsed.path})
         except ValueError as exc:

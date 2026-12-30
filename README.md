@@ -12,7 +12,7 @@ OKRA is a local-first personal fund research, review, long-memory, user-simulati
 - **React + Tauri desktop workbench** for the Portfolio Research Terminal, user simulation, Research, Realtime Observation, Review/Memory, strategy experiments, and System views.
 - **Local Python API backend** in `app/web_api.py`, serving snapshot data, page-specific workbench payloads, execution sync APIs, fund detail APIs, and runtime task triggers.
 - **Canonical today-analysis route** in `scripts/run_today_analysis.py`, backed by `scripts/today_orchestrator.py`, with runtime state written into `db/daily_workspace/YYYY-MM-DD/`.
-- **Canonical committee research chain** that aggregates analyst outputs into `db/agent_outputs/<date>/aggregate.json`, then produces committee-oriented advice artifacts and validated advice.
+- **Promoted action-debate chain** in `scripts/run_promoted_advice_chain.py`. The desktop and scheduled intraday entry points share `run_today_analysis.py`.
 - **Validated advice flow** under `db/validated_advice/`, used as the trusted downstream source for review, reporting, and long-memory promotion.
 - **Two simulation tracks**: user simulation follows manual actions, configured DCA, and screenshot-confirmed portfolio snapshots; strategy experiments hold independent hypothetical portfolios.
 - **Strict simulation boundary**: strategy experiments cannot mutate the user simulation portfolio; user operations and experiments carry separate memory provenance and do not relabel system advice quality.
@@ -55,7 +55,7 @@ Boundary rules:
 Unified entry point:
 
 ```powershell
-python scripts/run_today_analysis.py --date YYYY-MM-DD
+python scripts/run_today_analysis.py
 ```
 
 What the canonical route does:
@@ -63,15 +63,12 @@ What the canonical route does:
 1. Preflight checks for environment and data sources.
 2. Refresh user-simulation status and materialize configured same-day simulated DCA when eligible.
 3. Refresh NAV, estimate, proxy, news, and portfolio context.
-4. Process due reviews for earlier system advice.
-5. Refresh long-memory context when eligible.
-6. Run the multi-agent research chain and committee aggregation.
-7. Generate validated advice, decision artifacts, and the daily brief.
+4. Revisit due matched decisions using official NAV for the exact effective and maturity dates.
+5. Select point-in-time research evidence. Keep simulation-only experience out of the formal decision.
+6. Run the action debate, check the proposal against deterministic risk rules, then publish validated advice.
+7. Join the same run's validated output to its frozen quant shadow. After-close memory proposals require a captured snapshot and remain candidates until reviewed.
 
-Auto backfill policy:
-
-- When `today_analysis` runs for the current trading day, OKRA only backfills missing trading-day runs within the most recent 3 calendar days.
-- Older missing runs require an explicit manual rerun.
+Historical dates are read-only in the desktop. Missing recent dates are recorded under `db/research_backfills/` without running live providers or changing historic decisions. Use frozen evidence for historical research.
 
 Daily workspace output:
 
@@ -79,7 +76,7 @@ Daily workspace output:
 db/daily_workspace/YYYY-MM-DD/
   preflight.json
   execution_sync.json
-  due_reviews.json
+  sync_state.json
   memory_updates.json
   today_analysis.json
   today_analysis_meta.json
@@ -94,16 +91,15 @@ Runtime behavior:
 - `today_analysis_runtime.json` records run status, phase, current step, active agent, and run id.
 - `POST /api/run/daily` returns `409 already_running` when the same-day route is already active, and the workbench uses that runtime state for polling and resume behavior.
 
-### 3. Canonical Committee and Validated Advice
+### 3. Decision and evaluation artifacts (0.2.2)
 
-The current research/advice chain is:
+1. `db/action_tickets/` and `db/retrieval_packs/` contain the proposed inputs. The bull, bear, referee and action output are in `db/action_debates/`.
+2. `db/validated_advice/` records the risk-checked decision. `db/phase8/promoted_runs/` records publication, comparison and replay capture separately. Committee outputs remain for compatibility.
+3. A matching analysis run ID is required to compare a shadow with the final action. DCA, disabled products, missing or zero-sized directional signals and unmatched historical proxies are excluded.
+4. `db/decision_cohorts/` freezes comparable observations. `db/signal_settlements/` tracks pending and matched T+1, T+5 and T+20 intervals based on official NAV. A missing benchmark keeps the pair pending. Legacy ticket-based experiments stay separate.
+5. Signal statistics measure directional evidence before costs. Portfolio performance uses external flows, with a linked Modified Dietz estimate when an intermediate flow date lacks a valuation. The desktop presents money-weighted performance for the displayed period.
 
-1. Multi-agent analysis writes raw outputs under `db/agent_outputs/<date>/`.
-2. Committee synthesis builds a canonical committee summary in `aggregate.json`, including fields such as `bull_case`, `bear_case`, `risk_vetoes`, `manager_decision`, `committee_confidence`, and `decision_source`.
-3. Committee-oriented advice is written to `db/committee_advice/<date>.json`.
-4. Final validated advice is written to `db/validated_advice/<date>.json`.
-
-Operationally, downstream review, reporting, memory promotion, and the Today page should treat validated advice as the stable advice artifact, while the committee artifact remains the canonical trace of how the decision was formed.
+See [the implementation and validation plan](docs/0.2.2-可信研究与风控实施方案.md) for operational limits and rollback details.
 
 ### 4. User Simulation and Strategy Experiments
 
@@ -174,7 +170,7 @@ python -B -X utf8 ".\app\web_api.py" --home "."
 Run today analysis:
 
 ```powershell
-python ".\scripts\run_today_analysis.py" --date 2026-05-08
+python ".\scripts\run_today_analysis.py"
 ```
 
 Build the Phase 8 official-advice compatibility preview from shadow artifacts:
@@ -268,11 +264,11 @@ Operational APIs:
 
 ## Quantitative Upgrade (WP-A through WP-E)
 
-The finance-core upgrade is integrated behind a single, safe default: **legacy behavior is unchanged; quant runs shadow-first and can be toggled on deliberately.**
+The default `legacy` mode keeps quant evidence out of the decision prompt. Quantitative analysis runs in parallel for comparison.
 
 ### Decision switch
 
-- The only switch point is `scripts/promoted_advice_guardrails.py :: build_validated_payload` (after size tier is formed, before `simulation_policy` converts it to an amount).
+- The mode controls evidence selection in `build_layered_retrieval_pack.py` and tier reconciliation in `promoted_advice_guardrails.py`.
 - `config/simulation.toml` gains `[decision_rules] mode = "legacy"` (default). Flip to `"quant_v2"` to enable quant tier harmonization; set `OKRA_QUANT_DISABLE=1` to force legacy regardless of config.
 - Rollback = set `mode` back to `"legacy"`. Quant-v2 is run in parallel as a shadow artifact first; re-evaluation criteria and the 2–3 month observation window are documented in `docs/基金分析升级优化方案.md` §7.2.
 - Quant-v2 fallback rules: shadow missing / not-ok → whole-day `legacy_fallback`; a fund with no quant data (`quant_v2.available=false`) falls back per-fund with the amount untouched; direction conflict → conservative hold/none; quant says none → amount zeroed.

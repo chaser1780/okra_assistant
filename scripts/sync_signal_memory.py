@@ -26,7 +26,7 @@ def run_sync(agent_home: Path, *, report_date: str) -> dict:
     samples = build_samples(agent_home, report_date=report_date)
     rows = []
     for sample in samples:
-        if sample.get("hit") is None:
+        if sample.get("hit") is None or sample.get("learning_eligible") is False:
             continue
         rows.append(
             {
@@ -38,7 +38,7 @@ def run_sync(agent_home: Path, *, report_date: str) -> dict:
                 "size_tier": sample["size_tier"],
                 "horizon": sample["horizon"],
                 "base_date": sample["base_date"],
-                "evaluation_date": sample["evaluation_date"],
+                "evaluation_date": max(sample["evaluation_date"], sample.get("known_on", "")),
                 "excess_return_pct": sample["excess_return_pct"],
                 "hit": sample["hit"],
                 "source_ref": sample["source_ref"],

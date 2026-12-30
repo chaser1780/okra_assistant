@@ -288,7 +288,7 @@ class LongMemoryTests(unittest.TestCase):
         self.assertTrue(hits)
         self.assertEqual(hits[0]["domain"], "execution")
 
-    def test_daily_first_open_demo_writes_workspace(self):
+    def test_historical_first_open_cannot_republish_daily_workspace(self):
         self.agent.write_json(
             "raw/quotes/2026-05-04.json",
             {"provider": "demo", "funds": []},
@@ -297,8 +297,9 @@ class LongMemoryTests(unittest.TestCase):
         output_path = Path(result.stdout.strip().splitlines()[-1])
         self.assertTrue(output_path.exists())
         workspace = self.agent.root / "db" / "daily_workspace" / "2026-05-04"
-        self.assertTrue((workspace / "memory_updates.json").exists())
-        self.assertTrue((workspace / "daily_brief.md").exists())
+        self.assertEqual(json.loads(output_path.read_text(encoding="utf-8"))["reason"], "historical_requires_frozen_replay")
+        self.assertFalse((workspace / "memory_updates.json").exists())
+        self.assertFalse((workspace / "daily_brief.md").exists())
 
     def test_today_analysis_marks_pre_close_as_not_memory_eligible(self):
         self.agent.write_json("raw/quotes/2026-05-06.json", {"provider": "demo", "funds": []})
@@ -313,11 +314,12 @@ class LongMemoryTests(unittest.TestCase):
         )
         meta = json.loads((self.agent.root / "db" / "daily_workspace" / "2026-05-06" / "today_analysis_meta.json").read_text(encoding="utf-8"))
         cycle = json.loads((self.agent.root / "db" / "daily_workspace" / "2026-05-06" / "memory_cycle.json").read_text(encoding="utf-8"))
+        self.assertEqual(meta["started_at_shanghai"], "2026-05-06T14:59:00+08:00")
         self.assertEqual(meta["analysis_quality"], "pre_close")
         self.assertFalse(meta["memory_eligible"])
         self.assertEqual(cycle["status"], "skipped")
 
-    def test_today_analysis_after_close_runs_memory_cycle(self):
+    def test_today_analysis_after_close_mock_is_not_formal_memory(self):
         report_date = "2026-05-06"
         self.agent.write_json(
             f"db/llm_context/{report_date}.json",
@@ -357,11 +359,10 @@ class LongMemoryTests(unittest.TestCase):
         meta = json.loads((self.agent.root / "db" / "daily_workspace" / report_date / "today_analysis_meta.json").read_text(encoding="utf-8"))
         cycle = json.loads((self.agent.root / "db" / "daily_workspace" / report_date / "memory_cycle.json").read_text(encoding="utf-8"))
         self.assertEqual(meta["analysis_quality"], "after_close")
-        self.assertTrue(meta["memory_eligible"])
-        self.assertEqual(cycle["status"], "ok")
-        records = list_memory_records(self.agent.root, limit=20)
-        self.assertTrue(records)
-        self.assertTrue(any(item.get("horizon_bucket") for item in records))
+        self.assertFalse(meta["memory_eligible"])
+        self.assertEqual(cycle["status"], "skipped")
+        self.assertEqual(cycle["reason"], "mock_research")
+        self.assertFalse(list_memory_records(self.agent.root, limit=20))
 
     def test_today_analysis_runtime_marks_result_fields(self):
         self.agent.write_json("raw/quotes/2026-05-06.json", {"provider": "demo", "funds": []})

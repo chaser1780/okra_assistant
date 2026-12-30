@@ -96,18 +96,24 @@ def walk_forward(rows: list[dict], minimum: int, bins: int) -> dict:
     """Predict with the expanding group hit rate, strictly before decision day."""
     from quant_stats import brier_score, expected_calibration_error
 
-    matured = sorted(rows, key=lambda r: r["evaluation_date"])
+    def known_on(row):
+        return max(row["evaluation_date"], row.get("known_on", ""))
+    matured = sorted(rows, key=known_on)
     seen = hits = 0
+    trained_days, evaluated_days = set(), set()
     preds, actual = [], []
     for row in sorted(rows, key=lambda r: r["base_date"]):
-        while seen < len(matured) and matured[seen]["evaluation_date"] < row["base_date"]:
+        while seen < len(matured) and known_on(matured[seen]) < row["base_date"]:
             hits += int(matured[seen]["hit"])
+            trained_days.add(matured[seen]["base_date"])
             seen += 1
-        if seen >= minimum:
+        if len(trained_days) >= minimum:
+            evaluated_days.add(row["base_date"])
             preds.append(hits / seen)
             actual.append(int(row["hit"]))
     result = {"n": len(preds), "status": "insufficient", "method": "prior_settled_group_rate"}
-    if len(preds) >= minimum:
+    result["n_dates"] = len(evaluated_days)
+    if len(evaluated_days) >= minimum:
         result.update(status="ok", brier=brier_score(preds, actual),
                       ece=expected_calibration_error(preds, actual, n_bins=bins)["ece"])
     return result
@@ -115,15 +121,21 @@ def walk_forward(rows: list[dict], minimum: int, bins: int) -> dict:
 
 def group_stats(group_key: dict[str, Any], rows: list[dict[str, Any]], cfg: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
     n = len(rows)
+    n_dates = len({row["base_date"] for row in rows})
+    paired = any(row.get("source_ref", "").startswith("validated:") for row in rows)
+    sufficient = (n_dates if paired else n) >= cfg["min_samples"]
     result: dict[str, Any] = {
         **group_key,
         "n": n,
-        "status": "ok" if n >= cfg["min_samples"] else "insufficient",
+        "n_dates": n_dates,
+        "status": "ok" if sufficient else "insufficient",
     }
     if n == 0:
         return result
     hits = [1.0 if row["hit"] else 0.0 for row in rows]
-    excesses = [row["excess_return_pct"] for row in rows if row["excess_return_pct"] is not None]
+    sign = -1 if group_key.get("direction") == "bearish" else 1
+    excesses = [sign * row["excess_return_pct"] for row in rows if row["excess_return_pct"] is not None]
+    result["excess_basis"] = "directional_before_cost"
     probs = [(row["prob"], 1.0 if row["hit"] else 0.0) for row in rows if row["prob"] is not None]
 
     hit_rate = _mean(hits)
@@ -136,8 +148,8 @@ def group_stats(group_key: dict[str, Any], rows: list[dict[str, Any]], cfg: dict
     std_excess = _std(excesses)
     result["ir"] = (result["avg_excess_pct"] / std_excess) if (std_excess not in (None, 0.0)) else None
 
-    if n < cfg["min_samples"]:
-        result["note"] = f"样本数 {n} < min_samples {cfg['min_samples']}，仅列计数与点估计，不做区间/校准推断"
+    if not sufficient:
+        result["note"] = f"{n} 条样本覆盖 {n_dates} 个决策日，未达到 min_samples {cfg['min_samples']}，只列点估计"
         return result
 
     # —— 以下重统计量走 WP-A quant_stats（numpy/scipy 延迟导入）——
@@ -146,7 +158,7 @@ def group_stats(group_key: dict[str, Any], rows: list[dict[str, Any]], cfg: dict
         by_date = defaultdict(list)
         for row in rows:
             if row["excess_return_pct"] is not None:
-                by_date[row["base_date"]].append(row["excess_return_pct"])
+                by_date[row["base_date"]].append(sign * row["excess_return_pct"])
         result["n_excess_dates"] = len(by_date)
         result["ci_basis"] = "equal_weight_decision_dates"
         if len(by_date) >= max(2, cfg["min_samples"]):
@@ -190,6 +202,8 @@ def build_report(agent_home: Path, report_date: str, *, start_date: str = "") ->
     samples = build_samples(agent_home, report_date=report_date, start_date=start_date, tier_prob_map=cfg["tier_prob_map"])
     groups: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
     for row in samples:
+        if row.get("hit") is None:
+            continue
         key = (
             row["rule_set"],
             row["direction"],
@@ -225,8 +239,10 @@ def build_report(agent_home: Path, report_date: str, *, start_date: str = "") ->
     for rule_set in ("legacy", "quant_v2", "llm_layer"):
         rows = [r for r in samples if r["rule_set"] == rule_set]
         by_rule[rule_set] = {
-            "n_scored_signals": len(rows),
-            "n_by_horizon": {h: sum(1 for r in rows if r["horizon"] == h) for h in ("T+1", "T+5")},
+            "n_scored_signals": sum(r.get("hit") is not None for r in rows),
+            "n_dates": len({r["base_date"] for r in rows if r.get("hit") is not None}),
+            "n_observations": len(rows),
+            "n_by_horizon": {h: sum(1 for r in rows if r["horizon"] == h) for h in ("T+1", "T+5", "T+20")},
             "n_directional": sum(1 for r in rows if r["direction"] in ("bullish", "bearish")),
         }
 
@@ -263,7 +279,7 @@ def build_report(agent_home: Path, report_date: str, *, start_date: str = "") ->
                 "low_below": cfg["confidence_tier_low_below"],
                 "high_at": cfg["confidence_tier_high_at"],
             },
-            "lookahead_policy": "仅使用 scoring_status=scored 且 evaluation_date<=report_date 的已结算样本",
+            "lookahead_policy": "只使用已结算样本，同轮对照还要求实际取得日期 known_on 不晚于统计日",
             "long_term_principle": "明线只评估短期交易信号命中率，不据此评价基金长期价值",
         },
         "sample_window": {"start_date": start_date or "all_available", "report_date": report_date},

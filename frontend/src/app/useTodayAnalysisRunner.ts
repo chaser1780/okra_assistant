@@ -72,17 +72,17 @@ export function useTodayAnalysisRunner({ autoRunToday, todayQuery, refreshAll, s
     if (dailyPollRef.current !== null) {
       window.clearInterval(dailyPollRef.current);
     }
-    let attempts = 0;
-    const startedAt = Date.now();
+    let missed = 0;
     dailyPollRef.current = window.setInterval(() => {
-      attempts += 1;
       void todayQuery
         .refetch()
         .then((result) => {
           const data = result.data;
           const runtime = getTodayAnalysisRuntime(data?.system);
-          const timedOut = attempts >= 240 || Date.now() - startedAt > 1_200_000;
-          if (!data || isTodayAnalysisRunComplete(runtime, runId) || timedOut) {
+          const complete = isTodayAnalysisRunComplete(runtime, runId);
+          missed = runtime?.runId === runId && runtime.status === "running" ? 0 : missed + 1;
+          if (complete || missed >= 12) {
+            if (!complete) setDailyError("暂时无法确认任务状态，请在系统页查看运行记录。");
             if (dailyPollRef.current !== null) {
               window.clearInterval(dailyPollRef.current);
               dailyPollRef.current = null;
@@ -109,6 +109,11 @@ export function useTodayAnalysisRunner({ autoRunToday, todayQuery, refreshAll, s
     setDailyRunning(true);
     try {
       const runDate = selectedDate || todayQuery.data?.selectedDate || localDateString();
+      if (runDate !== localDateString()) {
+        setDailyError("所选日期仅供查阅。历史研究须使用当时冻结的快照，不能用今天的数据重建建议。");
+        setDailyRunning(false);
+        return;
+      }
       const result = await runTask("daily", { force: !automatic, date: runDate, automatic });
       const runId = String(result.runId ?? "");
       setActiveDailyRunId(runId);

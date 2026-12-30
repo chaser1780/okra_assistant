@@ -194,7 +194,7 @@ export type PortfolioPerformanceMetrics = {
   periodEnd: string;
   cashflowCount: number;
   twr: { available: boolean; returnPct: number | null };
-  mwr: { available: boolean; returnPct: number | null };
+  mwr: { available: boolean; returnPct: number | null; periodReturnPct?: number | null };
   cashflowAdjustedDrawdown?: { available: boolean; currentPct: number | null; maxPct: number | null; series: ChartPoint[] };
   reason: string;
 };
@@ -775,6 +775,7 @@ export type RagRuntimePayload = Record<string, unknown> & {
 };
 
 export type SystemPayload = {
+  appVersion?: string;
   sourceHealth?: Record<string, unknown>;
   preflightStatus?: string;
   settings?: Record<string, unknown>;
@@ -1102,7 +1103,10 @@ export interface QuantShadowFundEntry {
   category?: string;
   legacy?: QuantShadowLegacySide;
   quant_v2?: QuantShadowV2Side;
-  agree?: boolean;
+  agree?: boolean | null;
+  comparable?: boolean;
+  comparison_reason?: string;
+  official?: QuantShadowLegacySide;
   status?: string;
   [key: string]: unknown;
 }
@@ -1172,6 +1176,7 @@ export interface QuantShadowPayload {
 }
 
 export interface QuantSignalGroup {
+  n_dates?: number;
   rule_set?: string;
   direction?: string;
   confidence_tier?: string;
@@ -1193,6 +1198,7 @@ export interface QuantSignalGroup {
 }
 
 export interface QuantRuleSetSummary {
+  n_dates?: number;
   n_scored_signals?: number;
   n_directional?: number;
   n_by_horizon?: Record<string, number>;

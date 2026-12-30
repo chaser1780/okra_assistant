@@ -118,6 +118,20 @@ class ExecutionSyncTests(unittest.TestCase):
         self.assertEqual(len(pending["items"]), 1)
         self.assertFalse(lock_path(self.agent.root, "execution_sync").exists())
 
+    def test_interrupted_user_simulation_retries_exactly_once(self):
+        payload = dict(trade_id="retry-1", trade_date="2026-05-04", fund_code="025857",
+                       operation_type="buy", amount=100, simulation_track="user_simulation",
+                       simulation_status="simulated")
+        with patch("execution_sync.apply_user_simulation_trade_to_portfolio", side_effect=RuntimeError("interrupted")):
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                record_actual_trade(self.agent.root, payload)
+        for _ in range(2):
+            result = record_actual_trade(self.agent.root, payload)
+            self.assertTrue(result["idempotent_replay"])
+            self.assertTrue(result["trade"]["portfolio_applied_at"])
+        state = json.loads((self.agent.root / "db/portfolio_state/current.json").read_text(encoding="utf-8"))
+        self.assertEqual(state["total_value"], 3100)
+
     def test_explicit_user_simulation_trade_updates_only_user_simulation_portfolio(self):
         result = record_actual_trade(
             self.agent.root,

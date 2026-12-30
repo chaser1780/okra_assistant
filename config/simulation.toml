@@ -22,8 +22,8 @@ trade_unit = 100
 # high/medium/low/unavailable；此处仅声明允许枚举，取值来自证据链，不在此硬编码阈值。
 allowed = ["high", "medium", "low", "unavailable"]
 
-# 决策规则并行开关（契约 §5；WP-C）。唯一切换点在 promoted_advice_guardrails。
-# mode = "legacy"    ：正式链路完全走旧规则，产物与改动前逐字节一致（默认）。
+# 决策规则并行开关（契约 §5；WP-C）。控制量化证据可见性与最终档位协调。
+# mode = "legacy"    ：正式辩论不读量化信号，独立生成同轮对照（默认）。
 # mode = "quant_v2"  ：用 db/decision_shadow/<date>.json 的 quant_v2 档位替换；
 #                     shadow 缺失/不可用时自动回退 legacy 并写 warning。
 [decision_rules]

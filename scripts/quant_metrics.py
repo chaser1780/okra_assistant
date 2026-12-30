@@ -270,6 +270,7 @@ def fund_risk_profile(
     as_of: str,
     windows: tuple[int, ...] = (63, 126, 252),
     periods: int = 252,
+    rf: float = 0.0,
 ) -> dict:
     """R1 风险画像（严格只用 date <= as_of 的数据）。
 
@@ -299,7 +300,7 @@ def fund_risk_profile(
         prof: dict = {"status": "ok", "n": int(len(rets))}
         prof["annualized_return"] = annualized_return(rets, periods)
         prof["annualized_vol"] = annualized_vol(rets, periods)
-        prof["sharpe"] = sharpe(rets, periods=periods)
+        prof["sharpe"] = sharpe(rets, rf=rf, periods=periods)
         prof["max_drawdown"] = max_drawdown(nav_window)["max_dd"]
         if bench_window is not None and len(bench_window) >= 3:
             b_arr = np.asarray(bench_window, dtype=float)

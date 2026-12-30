@@ -10,6 +10,8 @@ CLI（main、db 读写）由 WP-C 在本文件内追加；此处保留 main() �
 
 from __future__ import annotations
 
+import os
+
 from typing import Any, Iterable
 
 from quant_runtime import require_quant
@@ -173,6 +175,7 @@ def main() -> None:  # pragma: no cover — WP-C 在此实现 CLI
         not args.force
         and isinstance(existing, dict)
         and existing.get("quarter") == quarter
+        and existing.get("run_id", "") == os.environ.get("OKRA_ANALYSIS_RUN_ID", "")
         and str(existing.get("status", "") or "") == "ok"
     ):
         existing["reused"] = True
@@ -186,6 +189,7 @@ def main() -> None:  # pragma: no cover — WP-C 在此实现 CLI
     payload: dict[str, object] = {
         "schema_version": "quant.v1",
         "kind": "manager_ability",
+        "run_id": os.environ.get("OKRA_ANALYSIS_RUN_ID", ""),
         "report_date": report_date,
         "quarter": quarter,
         "generated_at": timestamp_now(),
@@ -234,8 +238,13 @@ def main() -> None:  # pragma: no cover — WP-C 在此实现 CLI
         from fund_returns import daily_returns
         ret_by_date = daily_returns(nav_history, report_date)
         common = sorted(set(ret_by_date) & set.intersection(*(set(s) for s in factors.values())) if all(factors.values()) else [])
-        if not common:
-            payload["warnings"].append(f"no_common_dates:{code}")
+        tenure = str(fund.get("manager_start_date") or "")
+        if tenure:
+            common = [d for d in common if d > tenure]
+        model_cfg = cfg.get("factor_model", {})
+        common = common[-int(model_cfg.get("lookback", 252)):]
+        if len(common) < int(model_cfg.get("min_obs", 120)):
+            payload["warnings"].append(f"insufficient_factor_dates:{code}")
             continue
         fund_excess = [ret_by_date[d] - rf_daily for d in common]
         factor_dict = {name: [series[d] for d in common] for name, series in factors.items()}
@@ -251,6 +260,10 @@ def main() -> None:  # pragma: no cover — WP-C 在此实现 CLI
             "fund_name": fund.get("name", ""),
             "confidence": confidence,
             "n_observations": int(result["n"]),
+            "attribution_scope": "manager_tenure" if tenure else "fund_history",
+            "window_start": common[0],
+            "window_end": common[-1],
+            "alpha_sign": "negative" if result["alpha_annual"] < 0 else "nonnegative",
             "alpha_annual": result["alpha_annual"],
             "alpha_t": result["alpha_t"],
             "betas": result["betas"],

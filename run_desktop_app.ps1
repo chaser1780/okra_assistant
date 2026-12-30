@@ -196,7 +196,13 @@ function Test-WorkbenchNeedsBuild {
         return $true
     }
 
-    $exeTime = (Get-Item $ExecutablePath).LastWriteTimeUtc
+    $installed = Get-Item -LiteralPath $ExecutablePath
+    $expected = (Get-Content -LiteralPath (Join-Path $FrontendRoot 'src-tauri\tauri.conf.json') -Encoding UTF8 -Raw | ConvertFrom-Json).version
+    if ($expected -and $installed.VersionInfo.ProductVersion -ne $expected) {
+        "Desktop version changed: $($installed.VersionInfo.ProductVersion) -> $expected" | Tee-Object -FilePath $logPath -Append | Out-Null
+        return $true
+    }
+    $exeTime = $installed.LastWriteTimeUtc
     $sourcePaths = @(
         (Join-Path $FrontendRoot 'public'),
         (Join-Path $FrontendRoot 'src-tauri\Cargo.lock'),
@@ -463,6 +469,8 @@ try {
                     "Local mode selected; Tauri will start and manage the Python backend." | Tee-Object -FilePath $logPath -Append
                 }
                 $appProcess = Start-Process -FilePath $workbenchExe -WorkingDirectory $agentHome -PassThru
+                $desktopVersion = (Get-Item -LiteralPath $workbenchExe).VersionInfo.ProductVersion
+                "Workbench launched version=$desktopVersion pid=$($appProcess.Id) path=$workbenchExe" | Tee-Object -FilePath $logPath -Append
                 Wait-Process -Id $appProcess.Id
                 $frontendExit = $appProcess.ExitCode
             } else {

@@ -21,6 +21,7 @@ from common import (
 )
 from long_memory_store import list_memory_records, stable_memory_id, upsert_memory_record, write_domain_mirrors, write_long_memory_cycle
 from multiagent_utils import call_json_agent
+from research_policy import eligible_records, memory_batch_reason
 from rag_profile_evidence import build_memory_evidence_pack
 
 
@@ -142,7 +143,7 @@ def _build_input_bundle(agent_home: Path, report_date: str) -> dict:
         },
         "decisions": decisions,
         "report_excerpt": report_text[:4000],
-        "existing_long_memory": list_memory_records(agent_home, limit=120),
+        "existing_long_memory": eligible_records(agent_home, list_memory_records(agent_home, limit=120), report_date),
     }
 
 
@@ -329,7 +330,7 @@ def run_memory_cycle(agent_home: Path, report_date: str, *, mock: bool = False) 
     run_meta = _workspace_meta(agent_home, report_date)
     if not run_meta:
         raise RuntimeError(f"Missing today analysis metadata for {report_date}.")
-    if not bool(run_meta.get("memory_eligible", False)):
+    if not bool(run_meta.get("memory_eligible", False)) or (not mock and memory_batch_reason(agent_home, report_date, run_meta)):
         raise RuntimeError(f"Today analysis for {report_date} is not memory-eligible.")
 
     runtime = {
@@ -366,13 +367,23 @@ def run_memory_cycle(agent_home: Path, report_date: str, *, mock: bool = False) 
     manager_output = _call_memory_agent(agent_home, "memory_manager", manager_bundle, mock=mock, report_date=report_date)
 
     written = []
+    existing_ids = {row["memory_id"] for row in list_memory_records(agent_home, limit=100000)}
     rag_memory_checks = []
     for item in manager_output.get("records", []) or []:
         record = _normalize_record(report_date, run_meta, str(manager_output.get("agent_name", "memory_manager") or "memory_manager"), item)
         record = _attach_memory_rag_check(agent_home, report_date, record)
         rag_memory_checks.append(record.get("metadata", {}).get("rag_memory_check", {}))
-        written.append(upsert_memory_record(agent_home, record))
-    write_domain_mirrors(agent_home)
+        # A model observation is a hypothesis until reviewed. It cannot replace an approved rule.
+        record["status"] = "candidate"
+        record["metadata"]["mock"] = mock
+        record["memory_id"] += f":observation:{report_date}"
+        if mock:
+            written.append(record)
+        elif record["memory_id"] not in existing_ids:
+            written.append(upsert_memory_record(agent_home, record))
+            existing_ids.add(record["memory_id"])
+    if not mock:
+        write_domain_mirrors(agent_home)
 
     payload = {
         "report_date": report_date,
@@ -398,7 +409,8 @@ def run_memory_cycle(agent_home: Path, report_date: str, *, mock: bool = False) 
         }
     )
     _write_runtime(agent_home, report_date, runtime)
-    write_long_memory_cycle(agent_home, report_date, payload, status="completed")
+    if not mock:
+        write_long_memory_cycle(agent_home, report_date, payload, status="completed")
     dump_json(_cycle_payload_path(agent_home, report_date), payload)
     return payload
 

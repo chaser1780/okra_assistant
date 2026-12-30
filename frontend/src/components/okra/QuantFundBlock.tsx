@@ -1,6 +1,6 @@
 import { AlertTriangle } from "lucide-react";
 import type { QuantFundReportBlock } from "../../lib/types";
-import { asNumber, signedPct, text } from "../../lib/format";
+import { asNumber, fractionPct, signedPct, text } from "../../lib/format";
 import { Badge, Card, SectionTitle } from "../ui";
 import { useQuantFundQuery } from "../../lib/workbenchQuery";
 
@@ -52,6 +52,7 @@ function RiskProfileBlock({ block }: { block: QuantFundReportBlock | undefined }
           asNumber(basis.unadjusted_periods) || asNumber(basis.invalid_rows)
             ? " · 部分区间缺少完整分红或净值数据" : " · 按分红再投资估算"
         )}
+        {data.score_window ? " · 评分窗口 " + String(data.score_window) + " 个交易日" : ""}
         {data.peer_percentile == null ? " · 同类分位暂缺" : ""}
       </p>
     </div>
@@ -63,6 +64,9 @@ function StyleBlock({ block }: { block: QuantFundReportBlock | undefined }) {
     return <MissingLine block={block} label="R5" />;
   }
   const data = block.data;
+  if (typeof data.r2 === "number" && data.r2 <= 0) {
+    return <p className="text-xs text-amber-300">风格模型拟合不足（R² ≤ 0），暂不展示风格权重。</p>;
+  }
   const weights = (data.weights ?? data.exposures ?? {}) as Record<string, number>;
   const entries = Object.entries(weights).sort((a, b) => asNumber(b[1]) - asNumber(a[1]));
   return (
@@ -74,7 +78,7 @@ function StyleBlock({ block }: { block: QuantFundReportBlock | undefined }) {
             <div className="h-2 flex-1 overflow-hidden rounded-sm bg-slate-800">
               <div className="h-full bg-cyan-500/70" style={{ width: `${Math.min(100, Math.max(0, asNumber(value) * 100))}%` }} />
             </div>
-            <span className="metric-number w-12 text-right text-slate-300">{signedPct(value)}</span>
+            <span className="metric-number w-12 text-right text-slate-300">{fractionPct(value, 2)}</span>
           </div>
         ))
       ) : (
@@ -92,7 +96,7 @@ function AbilityBlock({ block }: { block: QuantFundReportBlock | undefined }) {
   const confidence = text(data.confidence, "");
   const low = confidence === "low";
   const unavailable = confidence === "unavailable" || confidence === "";
-  const items = kv(data, ["alpha_annual", "alpha_t", "n"], (v) => String(v));
+  const items = kv(data, ["alpha_annual", "alpha_t", "n_observations"], (v) => String(v));
   return (
     <div className="space-y-2">
       {items.length ? (
@@ -102,10 +106,11 @@ function AbilityBlock({ block }: { block: QuantFundReportBlock | undefined }) {
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone={low ? "warning" : unavailable ? "neutral" : "success"}>置信度 {confidence || "未知"}</Badge>
-        {low ? (
+        <p className="text-xs text-slate-400">{data.attribution_scope === "manager_tenure" ? "按经理任职期截取" : "基金历史窗口，不能单独归因于现任经理"} · 置信度描述估计可靠性，不代表收益方向。</p>
+      {low ? (
           <span className="flex items-center gap-1 text-xs text-amber-300">
             <AlertTriangle className="h-3 w-3" />
-            低置信：样本不足，alpha 结论仅供参考
+            低置信，超额收益证据不足
           </span>
         ) : null}
         {unavailable ? (
@@ -125,8 +130,8 @@ function HoldingsBlock({ block }: { block: QuantFundReportBlock | undefined }) {
     <div className="space-y-2 text-xs">
       <div className="flex flex-wrap gap-2">
         <Badge tone="info">报告期 {text(data.report_period, "—")}</Badge>
-        <Badge tone="neutral">披露日 {text(data.report_disclose_date ?? data.disclose_date, "—")}</Badge>
-        {data.disclose_date_source ? <Badge tone="neutral">{String(data.disclose_date_source)}</Badge> : null}
+        <Badge tone="neutral">{data.disclose_date_source === "statutory_estimate" ? "估算披露日" : "披露日"} {text(data.report_disclose_date ?? data.disclose_date, "—")}</Badge>
+        {data.disclose_date_source === "statutory_estimate" && <Badge tone="warning">非实际公告时间</Badge>}
       </div>
       <div className="grid gap-2 sm:grid-cols-2">
         {kv(data, ["top10_weight", "concentration_hhi", "industry_count", "stock_count"], (v) => String(v)).map(([k, v]) => (

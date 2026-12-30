@@ -875,6 +875,9 @@ def build_memory_digest(memory: dict, portfolio: dict, exposure_summary: dict) -
                 long_memory_hits = list_memory_records(memory.get("_agent_home"), limit=18)
         except Exception:
             long_memory_hits = []
+    if memory.get("_agent_home") and analysis_date:
+        from research_policy import eligible_records
+        long_memory_hits = eligible_records(memory["_agent_home"], long_memory_hits, analysis_date)
     fund_long_memory = [item for item in long_memory_hits if item.get("domain") == "fund"][:8]
     market_long_memory = [item for item in long_memory_hits if item.get("domain") == "market"][:6]
     execution_long_memory = [item for item in long_memory_hits if item.get("domain") == "execution"][:6]
@@ -978,13 +981,14 @@ def main() -> None:
         export_payload = load_json(export_path)
         if isinstance(export_payload, dict):
             memory["updated_at"] = export_payload.get("updated_at", "")
-            memory["long_memory_records"] = export_payload.get("items", []) or []
+            from research_policy import eligible_records
+            memory["long_memory_records"] = eligible_records(agent_home, export_payload.get("items") or [], report_date)
     completed_dir = long_memory_cycle_dir(agent_home, "completed")
     if completed_dir.exists():
         history = []
         for path in sorted(completed_dir.glob("*.json"), reverse=True)[:20]:
             payload = load_json(path)
-            if isinstance(payload, dict):
+            if isinstance(payload, dict) and payload.get("mode") != "mock" and str(payload.get("generated_at", ""))[:10] == path.stem and path.stem < report_date:
                 history.append(payload)
         memory["review_history"] = history
     quotes_payload = load_json(quote_path(agent_home, report_date))
@@ -1011,7 +1015,11 @@ def main() -> None:
     delayed_official_nav_count = sum(1 for item in quotes_payload.get("funds", []) if bool(item.get("freshness_is_delayed", False)))
     stale_proxy_count = sum(1 for item in proxies_payload.get("proxies", []) if bool(item.get("stale", False)))
     stale_estimate_count = sum(1 for item in estimate_payload.get("items", []) if bool(item.get("stale", False)))
-    exposure_summary = analyze_portfolio_exposure(portfolio, strategy)
+    enriched = {**portfolio, "funds": [
+        {**fund, "fund_profile": profiles_by_code.get(fund["fund_code"]) or fund.get("fund_profile", {})}
+        for fund in portfolio["funds"]
+    ]}
+    exposure_summary = analyze_portfolio_exposure(enriched, strategy)
     evidence_items: list[EvidenceItem] = []
     fund_evidence_map: dict[str, list[EvidenceRef]] = defaultdict(list)
     fund_rows: list[FundContextItem] = []

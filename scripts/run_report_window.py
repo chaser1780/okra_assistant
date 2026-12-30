@@ -6,7 +6,7 @@ import sys
 from datetime import datetime, time
 from pathlib import Path
 
-from common import load_strategy, nightly_review_report_path, portfolio_report_path, report_path, resolve_agent_home, trading_calendar_status
+from common import is_trading_day, shanghai_now, load_strategy, nightly_review_report_path, portfolio_report_path, report_path, resolve_agent_home, trading_calendar_status
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 KNOWN_INTRADAY_REPORT_MODES = {
@@ -42,7 +42,7 @@ def main() -> None:
     agent_home = resolve_agent_home(args.agent_home)
     strategy = load_strategy(agent_home)
     schedule = strategy.get("schedule", {})
-    now = datetime.now().astimezone()
+    now = shanghai_now()
     today = now.date().isoformat()
 
     if args.mode == "intraday":
@@ -57,9 +57,16 @@ def main() -> None:
 
     calendar = trading_calendar_status(agent_home, today)
     if not calendar.get("ready"):
+        from update_trading_calendar import maybe_update_calendar
+        maybe_update_calendar(agent_home, timeout=8)
+        calendar = trading_calendar_status(agent_home, today)
+    if not calendar.get("ready"):
         print(f"trading_calendar_not_ready={calendar.get('reason', 'unknown')}")
         return
 
+    if not is_trading_day(agent_home, today):
+        print(f"non_trading_day={today}")
+        return
     if report_file.exists():
         print(f"already_generated={report_file}")
         return
@@ -73,7 +80,10 @@ def main() -> None:
     if now.time() > end_at and allow_catch_up:
         print(f"missed_window_resuming={today}T{end_at.isoformat(timespec='minutes')}")
 
-    command = [sys.executable, "-B", "-X", "utf8", str(SCRIPT_DIR / "run_daily_pipeline.py"), "--agent-home", str(agent_home), "--date", today, "--mode", args.mode]
+    intraday = args.mode == "intraday"
+    script = "run_today_analysis.py" if intraday else "run_daily_pipeline.py"
+    command = [sys.executable, "-B", "-X", "utf8", str(SCRIPT_DIR / script), "--agent-home", str(agent_home), "--date", today]
+    command.extend(["--trigger", "auto"] if intraday else ["--mode", "nightly"])
     if args.demo:
         command.append("--demo")
     if args.llm_mock:

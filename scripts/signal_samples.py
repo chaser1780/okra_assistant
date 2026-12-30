@@ -3,7 +3,8 @@
 把三类历史产物转成统一的已结算信号样本，供 build_signal_stats /
 build_ablation_report / sync_signal_memory 共用：
 
-1. ``db/action_tickets/<date>.json`` —— llm_layer（辩论+裁决+硬护栏后的正式 ticket）。
+0. 0.2.2 正式运行只读取同轮 decision_cohorts 和 signal_settlements，不按方向筛选。
+1. ``db/action_tickets/<date>.json`` —— 历史离线 fixture 使用的票据代理，不能用于正式消融。
 2. ``db/decision_shadow/<date>.json`` —— legacy 与 quant_v2 两套影子档位（契约 §3）。
 3. 样本结算一律复用 ``db/outcome_events`` 中已 scored 的事件：
    按 (fund_code, base_date, horizon) 对齐，不重新计算净值收益，
@@ -22,7 +23,7 @@ from typing import Any, Callable
 
 from common import load_json_if_exists
 
-HORIZONS = ("T+1", "T+5")
+HORIZONS = ("T+1", "T+5", "T+20")
 
 BULLISH_VERBS = {"add", "scheduled_dca", "switch_in"}
 BEARISH_VERBS = {"reduce", "switch_out"}
@@ -173,6 +174,41 @@ def _safe_float(value: Any) -> float | None:
         return None
 
 
+def matched_samples(home, report_date, horizons, start_date):
+    """Only a realized, identical NAV interval can support a paired live comparison."""
+    from decision_settlement import current_cohort
+    rows = []
+    directory = home / "db" / "signal_settlements"
+    for day in list_dates_in_dir(directory):
+        if day < start_date or day >= report_date:
+            continue
+        cohort = current_cohort(home, day)
+        result = load_json_if_exists(directory / f"{day}.json")
+        if not cohort or result.get("run_id") != cohort["run_id"]:
+            continue
+        for event in result["events"].values():
+            code = event["fund_code"]
+            if (event["status"] != "scored" or event["horizon"] not in horizons
+                    or not day <= event["effective_date"] < event["evaluation_date"] <= report_date
+                    or event["known_on"] > report_date):
+                continue
+            pair = cohort["funds"][code]
+            for rule in ("legacy", "quant_v2"):
+                block = pair[rule]
+                direction = direction_from_shadow(block["direction"])
+                hit, baseline = hit_for(direction, event["excess_return_pct"], event["actual_return_pct"])
+                confidence = block.get("confidence")
+                tier = confidence if confidence in ("high", "medium", "low") else confidence_tier_from_value(_safe_float(confidence))
+                rows.append({**event, "base_date": day, "direction": direction,
+                             "rule_set": rule, "line": "bright", "category": pair["category"],
+                             "confidence_tier": tier, "size_tier": block["size_tier"],
+                             "score": _safe_float(block.get("quant_score")), "prob": None,
+                             "hit": hit if direction != "hold" else None, "baseline_basis": baseline,
+                             "learning_eligible": cohort.get("learning_eligible") is True,
+                             "source_ref": f"validated:{day}:{code}:{rule}:{cohort['run_id']}"})
+    return rows
+
+
 def build_samples(
     agent_home: Path,
     *,
@@ -188,10 +224,15 @@ def build_samples(
      line, base_date, evaluation_date, excess_return_pct, actual_return_pct,
      prob, hit, score, source_ref, baseline_basis}
     """
+    import os
+    if ((agent_home / "db" / "decision_cohorts").exists() or os.environ.get("OKRA_ANALYSIS_RUN_ID")
+            or (agent_home / "db" / "phase8" / "promoted_runs").exists()):
+        return matched_samples(agent_home, report_date, horizons, start_date)
     outcome_index = load_outcome_index(agent_home, report_date=report_date, horizons=horizons)
     samples: list[dict[str, Any]] = []
 
-    # ---------- 1) llm_layer：正式 tickets ----------
+    # Compatibility only for offline, pre-migration fixture/replay directories.
+    # ---------- 1) llm_layer：历史 tickets ----------
     tickets_dir = agent_home / "db" / "action_tickets"
     for base_date in list_dates_in_dir(tickets_dir):
         if base_date > report_date or (start_date and base_date < start_date):

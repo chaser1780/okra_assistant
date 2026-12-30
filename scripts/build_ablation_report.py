@@ -191,24 +191,27 @@ def replay_l2(l1_samples: list[dict[str, Any]], agent_home: Path) -> tuple[list[
 
 def layer_metrics(rows: list[dict[str, Any]], *, min_samples: int, warnings: list[str]) -> dict[str, Any]:
     n = len(rows)
-    out: dict[str, Any] = {"n": n, "status": "ok" if n >= min_samples else "insufficient"}
+    n_dates = len({r["base_date"] for r in rows})
+    out: dict[str, Any] = {"n": n, "n_dates": n_dates, "status": "ok" if n_dates >= min_samples else "insufficient"}
     if n == 0:
         out["hit_rate"] = None
         return out
-    hits = [1.0 if r["hit"] else 0.0 for r in rows]
-    excess = [r["excess_return_pct"] for r in rows if r["excess_return_pct"] is not None]
-    actuals = [r["actual_return_pct"] for r in rows if r["actual_return_pct"] is not None]
+    hits = [1.0 if r["hit"] else 0.0 for r in rows if r.get("hit") is not None]
+    excess = [direction_adjusted(r) for r in rows if r["excess_return_pct"] is not None]
+    actuals = [{"bullish": 1, "bearish": -1, "hold": 0}[r["direction"]] * r["actual_return_pct"]
+               for r in rows if r["actual_return_pct"] is not None]
+    out["basis"] = "directional_signal_before_cost_not_portfolio_pnl"
     out["hit_rate"] = _mean(hits)
     out["avg_excess_vs_benchmark_pct"] = _mean(excess)
     out["avg_excess_no_trade_pct"] = _mean(actuals)
-    out["n_by_horizon"] = {h: sum(1 for r in rows if r["horizon"] == h) for h in ("T+1", "T+5")}
+    out["n_by_horizon"] = {h: sum(1 for r in rows if r["horizon"] == h) for h in ("T+1", "T+5", "T+20")}
     out["horizons_with_data"] = sorted({r["horizon"] for r in rows})
 
     # IC：score 与未来超额的 Spearman 秩相关（T+1/T+5 衰减）
     ic_block: dict[str, Any] = {}
     try:
         import quant_stats
-        for horizon in ("T+1", "T+5"):
+        for horizon in ("T+1", "T+5", "T+20"):
             paired = [
                 (float(r["score"]), float(r["excess_return_pct"]))
                 for r in rows
@@ -224,7 +227,7 @@ def layer_metrics(rows: list[dict[str, Any]], *, min_samples: int, warnings: lis
         out["ic"] = ic_block
     except Exception as exc:
         warnings.append(f"IC 不可用：{type(exc).__name__}: {exc}")
-        out["ic"] = {h: {"ic": None, "n": 0} for h in ("T+1", "T+5")}
+        out["ic"] = {h: {"ic": None, "n": 0} for h in ("T+1", "T+5", "T+20")}
 
     # Brier / ECE
     probs = [(r["prob"], 1.0 if r["hit"] else 0.0) for r in rows if r["prob"] is not None]
@@ -317,7 +320,8 @@ def build_ablation(agent_home: Path, report_date: str, *, walk_forward_start: st
 
     samples = build_samples(agent_home, report_date=report_date, start_date=walk_forward_start)
     l0 = [r for r in samples if r["rule_set"] == "quant_v2"]
-    l3 = [r for r in samples if r["rule_set"] == "llm_layer"]
+    l3 = [r for r in samples if r["rule_set"] == "llm_layer" or
+          (r["rule_set"] == "legacy" and r.get("source_ref", "").startswith("validated:"))]
 
     layers: dict[str, Any] = {}
 
@@ -349,7 +353,7 @@ def build_ablation(agent_home: Path, report_date: str, *, walk_forward_start: st
 
     layers["L3"] = {
         "description": "L2 + referee 裁决与硬护栏收紧（最终正式 ticket）",
-        "reconstruction": {"method": "db/action_tickets 最终影子 ticket", "available": bool(l3)},
+        "reconstruction": {"method": "同轮校验建议" if any(r.get("source_ref", "").startswith("validated:") for r in l3) else "历史票据代理（未验证）", "available": bool(l3)},
         "metrics": layer_metrics(l3, min_samples=min_samples, warnings=warnings),
     }
 
@@ -381,7 +385,7 @@ def build_ablation(agent_home: Path, report_date: str, *, walk_forward_start: st
 
     cost = cost_summary(agent_home, walk_forward_start, report_date)
     cost_per_bp: dict[str, Any] = {"llm_layer": "unknown"}
-    if cost.get("status") == "ok" and l3_metrics.get("avg_excess_vs_benchmark_pct"):
+    if cost.get("status") == "ok" and (l3_metrics.get("avg_excess_vs_benchmark_pct") or 0) > 0:
         excess_bp = abs(float(l3_metrics["avg_excess_vs_benchmark_pct"])) * 100.0
         if excess_bp > 0:
             cost_per_bp = {

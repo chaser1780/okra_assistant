@@ -15,6 +15,11 @@ foreach ($dir in 'scripts','app','tests','references') {
 foreach ($file in 'project.toml','pyproject.toml','requirements.txt','README.md','run_desktop_app.ps1','run_daily_report.ps1','run_nightly_review.ps1') {
     Copy-Item -LiteralPath (Join-Path $root $file) -Destination $target
 }
+foreach ($file in 'frontend/package.json','frontend/package-lock.json','frontend/src-tauri/tauri.conf.json','frontend/src-tauri/Cargo.toml','frontend/src-tauri/Cargo.lock','uv.lock') {
+    $destination = Join-Path $target $file
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $root $file) -Destination $destination
+}
 foreach ($dir in 'frontend/src','frontend/src-tauri/src') {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent (Join-Path $target $dir)) | Out-Null
     Copy-Item -LiteralPath (Join-Path $root $dir) -Destination (Join-Path $target $dir) -Recurse
@@ -31,7 +36,7 @@ $previousHome = $env:FUND_AGENT_HOME
 Push-Location $target
 try {
     $env:FUND_AGENT_HOME = $target
-    $suite = @('test_release_021','test_decision_portfolio_models','test_build_quant_metrics','test_build_signal_stats','test_build_ablation_report','test_signal_memory','test_quant_shadow_e2e','test_review_excess_gap','test_pipeline_logic','test_desktop_startup','test_web_api_quant','test_quant_metrics','test_quant_stats','test_decision_switch','test_simulation_policy','test_simulation_v2_ledger','test_run_chain_v2_e2e') | ForEach-Object { "tests.$_" }
+    $suite = @('test_release_022','test_release_021','test_decision_portfolio_models','test_build_quant_metrics','test_build_signal_stats','test_build_ablation_report','test_signal_memory','test_quant_shadow_e2e','test_review_excess_gap','test_pipeline_logic','test_desktop_startup','test_web_api_quant','test_quant_metrics','test_quant_stats','test_decision_switch','test_simulation_policy','test_simulation_v2_ledger','test_run_chain_v2_e2e') | ForEach-Object { "tests.$_" }
     if ($Full) { $suite = @('discover','-s','tests','-p','test_*.py') }
     & $python.Exe @($python.Prefix) -B -X utf8 -m unittest @suite
     if ($LASTEXITCODE -ne 0) { throw "Backend failure in $target" }

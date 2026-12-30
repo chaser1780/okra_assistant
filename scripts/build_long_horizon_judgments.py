@@ -14,6 +14,8 @@
 """
 from __future__ import annotations
 
+import os
+
 import argparse
 from pathlib import Path
 from typing import Any
@@ -31,6 +33,7 @@ from common import (
     resolve_date,
     timestamp_now,
 )
+from quant_decision_rules import read_quant_evidence
 from quant_decision_rules import load_quant_config
 
 
@@ -49,9 +52,9 @@ def build_judgments(agent_home: Path, report_date: str) -> dict[str, Any]:
     hold_min = float(decision_cfg.get("long_horizon_hold_min", 55.0))
     reduce_min = float(decision_cfg.get("long_horizon_reduce_min", 45.0))
 
-    metrics = load_json_if_exists(quant_metrics_path(agent_home, report_date))
-    ability = load_json_if_exists(manager_ability_path(agent_home, report_date))
-    holdings = load_json_if_exists(holdings_pit_path(agent_home, report_date))
+    metrics = read_quant_evidence(quant_metrics_path(agent_home, report_date), report_date)
+    ability = read_quant_evidence(manager_ability_path(agent_home, report_date), report_date)
+    holdings = read_quant_evidence(holdings_pit_path(agent_home, report_date), report_date)
     metrics_funds = (metrics.get("funds", {}) or {}) if isinstance(metrics, dict) else {}
     ability_funds = (ability.get("funds", {}) or {}) if isinstance(ability, dict) else {}
     holdings_funds = (holdings.get("funds", {}) or {}) if isinstance(holdings, dict) else {}
@@ -59,6 +62,7 @@ def build_judgments(agent_home: Path, report_date: str) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "schema_version": "quant.v1",
         "kind": "long_horizon_judgments",
+        "run_id": os.environ.get("OKRA_ANALYSIS_RUN_ID", ""),
         "horizon": "quarter",
         "quarter": _quarter_of(report_date),
         "report_date": report_date,

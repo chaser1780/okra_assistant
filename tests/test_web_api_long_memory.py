@@ -514,6 +514,12 @@ class WebApiLongMemoryTests(unittest.TestCase):
         payload = self._request_json("/api/health")
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["data"]["app"], "okra-assistant")
+        self.assertEqual(payload["data"]["version"], "v1")
+        self.assertRegex(payload["data"]["appVersion"], r"^\d+\.\d+\.\d+$")
+        system = self._request_json("/api/workbench/system")
+        self.assertEqual(system["data"]["system"]["appVersion"], payload["data"]["appVersion"])
+        shell = self._request_json("/api/workbench/shell")
+        self.assertEqual(shell["data"]["system"]["appVersion"], payload["data"]["appVersion"])
         self.assertNotIn("home", payload["data"])
         self.assertEqual(payload["meta"]["page"], "health")
 

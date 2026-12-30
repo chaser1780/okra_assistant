@@ -7,7 +7,7 @@ import type {
   QuantSignalGroup,
   QuantSignalStatsPayload
 } from "../../lib/types";
-import { asNumber, signedPct, text } from "../../lib/format";
+import { asNumber, asNullableNumber, fractionPct as pctText, text } from "../../lib/format";
 import { sizeTierLabel, valueLabel } from "../../lib/display";
 import { Badge, Card, EmptyState, SectionTitle } from "../ui";
 import {
@@ -20,20 +20,14 @@ import {
 const MIN_SAMPLES = 20;
 const viewTone = (ok: boolean): "success" | "danger" => (ok ? "success" : "danger");
 
-function pctText(value: unknown, digits = 1): string {
-  const n = asNumber(value);
-  return Number.isFinite(n) ? `${(n * 100).toFixed(digits)}%` : "—";
-}
-
-/** 产物里的 *_pct 字段已经是百分数单位（如 -0.53 表示 -0.53%），不再乘 100。 */
+/** *_pct 字段已是百分数，风格权重和波动率使用 fractionPct。 */
 function pctUnitText(value: unknown, digits = 2): string {
-  const n = asNumber(value);
-  return Number.isFinite(n) ? `${n.toFixed(digits)}%` : "—";
+  const n = asNullableNumber(value);
+  return n === null ? "—" : n.toFixed(digits) + "%";
 }
 
 function numText(value: unknown, digits = 2): string {
-  const n = asNumber(value);
-  return Number.isFinite(n) ? n.toFixed(digits) : "—";
+  return asNullableNumber(value)?.toFixed(digits) ?? "—";
 }
 
 function SideCell({ direction, tier, score, scoreLabel }: { direction?: string; tier?: string; score?: number; scoreLabel: string }) {
@@ -42,7 +36,7 @@ function SideCell({ direction, tier, score, scoreLabel }: { direction?: string; 
       <Badge tone="neutral">{text(direction, "—")}</Badge>
       <Badge tone="info">{sizeTierLabel(text(tier, "none"))}</Badge>
       <span className="metric-number text-xs text-slate-300">
-        {scoreLabel} {Number.isFinite(asNumber(score)) ? asNumber(score).toFixed(0) : "—"}
+        {scoreLabel} {typeof score === "number" && Number.isFinite(score) ? score.toFixed(0) : "—"}
       </span>
     </div>
   );
@@ -51,14 +45,26 @@ function SideCell({ direction, tier, score, scoreLabel }: { direction?: string; 
 function ShadowFundRow({ fundCode, entry }: { fundCode: string; entry: QuantShadowFundEntry }) {
   // WP-C 定稿：available=false 或条目 status=unavailable → 该基金无 quant 数据，行置灰并提示沿用旧规则
   const quantUnavailable = entry.quant_v2?.available === false || entry.status === "unavailable";
-  const agree = !quantUnavailable && entry.agree !== false;
+  const comparable = !quantUnavailable && entry.comparable === true && typeof entry.agree === "boolean";
+  const agree = entry.agree === true;
+  const labels: Record<string, string> = {
+    daily_scores: "评分推导", action_tickets: "初始票据", pending_validation: "待正式校验",
+    validated_advice: "校验建议", scheduled_dca: "固定定投", outside_universe: "非战术持仓",
+    quant_unavailable: "量化数据不足", zero_size: "无有效档位", missing_validated: "缺少正式建议",
+    legacy_not_observed: "缺少独立旧规则结果",
+  };
+  const side = entry.official ?? entry.legacy;
+  const reason = labels[entry.comparison_reason ?? ""] ?? "未核对同轮数据";
   return (
     <tr className={`border-b border-slate-800/60 last:border-b-0 ${quantUnavailable ? "opacity-50" : ""}`}>
       <td className="py-2 pr-3">
         <div className="font-mono text-xs text-slate-300">{fundCode}</div>
         <div className="text-xs text-slate-500">{text(entry.fund_name, "")}</div>
       </td>
-      <td className="py-2 pr-3"><SideCell direction={entry.legacy?.direction} tier={entry.legacy?.size_tier} score={entry.legacy?.score} scoreLabel="分" /></td>
+      <td className="py-2 pr-3">
+        <SideCell direction={side?.direction} tier={side?.size_tier} score={side?.score} scoreLabel="分" />
+        <span className="text-xs text-slate-400">{labels[side?.source ?? ""] ?? "历史来源待核对"}</span>
+      </td>
       <td className="py-2 pr-3">
         {quantUnavailable ? (
           <Badge tone="neutral">量化数据不可用 → 沿用旧规则</Badge>
@@ -67,7 +73,7 @@ function ShadowFundRow({ fundCode, entry }: { fundCode: string; entry: QuantShad
         )}
       </td>
       <td className="py-2 pr-3">
-        {quantUnavailable ? <Badge tone="neutral">不可比</Badge> : <Badge tone={viewTone(agree)}>{agree ? "一致" : "不一致"}</Badge>}
+        {!comparable ? <Badge tone="neutral">{reason}</Badge> : <Badge tone={viewTone(agree)}>{agree ? "一致" : "不一致"}</Badge>}
       </td>
     </tr>
   );
@@ -82,16 +88,16 @@ function R4AllocationTable({ allocation }: { allocation?: import("../../lib/type
   if (!modelCodes.length) {
     return <p className="text-xs text-slate-500">暂无基金权重（method={text(allocation.method, "—")}）。</p>;
   }
-  const w = (v: unknown) => (v === null || v === undefined ? "—" : Number.isFinite(asNumber(v)) ? pctText(v, 1) : "—");
+  const w = (v: unknown) => (v === null || v === undefined ? "—" : asNullableNumber(v) !== null ? pctText(v, 1) : "—");
   return (
     <div className="space-y-2">
       {modelCodes.length ? (
         <>
           <div className="flex flex-wrap gap-2 text-xs text-slate-500">
             <span>模型：{text(model?.method, allocation.method ?? "—")}</span>
-            {Number.isFinite(asNumber(model?.shrinkage)) ? <span>shrinkage {asNumber(model!.shrinkage).toFixed(3)}</span> : null}
-            {Number.isFinite(asNumber(model?.n_returns)) ? <span>n_returns {asNumber(model!.n_returns).toFixed(0)}</span> : null}
-            {Number.isFinite(asNumber(model?.band_pct)) ? <span>band {pctUnitText(model!.band_pct, 1)}</span> : null}
+            {asNullableNumber(model?.shrinkage) !== null ? <span>shrinkage {asNumber(model!.shrinkage).toFixed(3)}</span> : null}
+            {asNullableNumber(model?.n_returns) !== null ? <span>n_returns {asNumber(model!.n_returns).toFixed(0)}</span> : null}
+            {asNullableNumber(model?.band_pct) !== null ? <span>band {pctUnitText(model!.band_pct, 1)}</span> : null}
           </div>
           <table className="w-full text-xs">
             <thead>
@@ -136,7 +142,7 @@ function SignalGroupRow({ group, line }: { group: QuantSignalGroup; line: "明�
     group.insufficient === true ||
     !Number.isFinite(n) ||
     n < MIN_SAMPLES;
-  const ece = asNumber(group.ece);
+  const ece = group.ece;
   return (
     <tr className={`border-b border-slate-800/60 last:border-b-0 ${insufficient ? "opacity-40" : ""}`} title={text(group.note, "")}>
       <td className="py-2 pr-3 text-slate-300">{line}</td>
@@ -146,11 +152,11 @@ function SignalGroupRow({ group, line }: { group: QuantSignalGroup; line: "明�
       <td className="py-2 pr-3">{sizeTierLabel(text(group.size_tier, "—"))}</td>
       <td className="py-2 pr-3">{text(group.category, "—")}</td>
       <td className="py-2 pr-3">{text(group.horizon, "—")}</td>
-      <td className="py-2 pr-3 text-right">{Number.isFinite(n) ? n.toFixed(0) : "—"}</td>
+      <td className="py-2 pr-3 text-right">{numText(group.n, 0)} / {numText(group.n_dates, 0)}</td>
       <td className="py-2 pr-3 text-right">{pctText(group.hit_rate)}</td>
       <td className="py-2 pr-3 text-right">{pctUnitText(group.avg_excess_pct ?? group.avg_excess)}</td>
       <td className="py-2 pr-3 text-right">{numText(group.ir)}</td>
-      <td className="py-2 pr-3 text-right">{Number.isFinite(ece) ? ece.toFixed(3) : "—"}</td>
+      <td className="py-2 pr-3 text-right">{numText(ece, 3)}</td>
       <td className="py-2 pr-3">{insufficient ? <Badge tone="neutral">样本不足</Badge> : null}</td>
     </tr>
   );
@@ -162,8 +168,8 @@ function bestHorizonIc(metrics: QuantAblationLayer["metrics"]): number | null {
   // 优先 T+5 专项判定口径
   const ordered = [icMap["T+5"], icMap["T+1"], ...Object.values(icMap)];
   for (const entry of ordered) {
-    const ic = asNumber(entry?.ic);
-    if (Number.isFinite(ic)) return ic;
+    const ic = asNullableNumber(entry?.ic);
+    if (ic !== null) return ic;
   }
   return null;
 }
@@ -177,10 +183,10 @@ function AblationRow({ layerId, layer }: { layerId: string; layer: QuantAblation
     <tr className={`border-b border-slate-800/60 last:border-b-0 ${unavailable ? "opacity-40" : ""}`}>
       <td className="py-2 pr-3 font-mono text-slate-300">{layerId}</td>
       <td className="py-2 pr-3 max-w-[260px]"><span className="text-xs text-slate-400">{text(layer.description, "—")}</span></td>
-      <td className="py-2 pr-3 text-right">{Number.isFinite(asNumber(m?.n)) ? asNumber(m?.n).toFixed(0) : "—"}</td>
+      <td className="py-2 pr-3 text-right">{numText(m?.n, 0)}</td>
       <td className="py-2 pr-3 text-right">{pctText(m?.hit_rate)}</td>
       <td className="py-2 pr-3 text-right">{Number.isFinite(ic) ? (ic as number).toFixed(3) : "—"}</td>
-      <td className="py-2 pr-3 text-right">{pctUnitText(m?.avg_excess_vs_benchmark_pct ?? m?.avg_excess_no_trade_pct)}</td>
+      <td className="py-2 pr-3 text-right">{pctUnitText(m?.avg_excess_vs_benchmark_pct)}</td>
       <td className="py-2 pr-3 text-right">{numText(m?.brier)}</td>
       <td className="py-2 pr-3 text-right">{numText(m?.ece, 3)}</td>
       <td className="py-2 pr-3">
@@ -208,7 +214,7 @@ function LongHorizonTicketRow({ fundCode, ticket }: { fundCode: string; ticket: 
         <span className="font-mono text-xs text-slate-300">{fundCode}</span>
         <span className="text-sm font-semibold text-slate-100">{text(ticket.fund_name, "")}</span>
         <Badge tone={meta.tone}>{meta.label}</Badge>
-        {Number.isFinite(asNumber(ticket.quant_score)) ? <Badge tone="info">quant_score {asNumber(ticket.quant_score).toFixed(0)}</Badge> : null}
+        {asNullableNumber(ticket.quant_score) !== null ? <Badge tone="info">quant_score {asNumber(ticket.quant_score).toFixed(0)}</Badge> : null}
         <Badge tone="neutral">置信 {text(ticket.confidence, "—")} · 不确定度 {text(ticket.uncertainty, "—")}</Badge>
       </div>
       {Array.isArray(notes) && notes.length ? (
@@ -296,14 +302,14 @@ export function QuantComparePanel({ selectedDate }: { selectedDate: string }) {
             ) : null}
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
               <Badge tone="neutral">当前生效模式 {text(shadowData?.active_mode, "legacy")}</Badge>
-              <span className="flex items-center gap-1"><ShieldCheck className="h-3 w-3 text-cyan-300" />仅对照，不影响正式建议</span>
+              <span className="flex items-center gap-1"><ShieldCheck className="h-3 w-3 text-cyan-300" />同轮可比 {shadowFundEntries.filter(({ entry }) => entry.comparable === true).length} / {shadowFundEntries.length} · 只比较方向，排除定投与历史推导值</span>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[640px] text-xs">
                 <thead>
                   <tr className="border-b border-slate-800 text-slate-500">
                     <th className="py-1.5 pr-3 text-left font-medium">基金</th>
-                    <th className="py-1.5 pr-3 text-left font-medium">旧规则 legacy</th>
+                    <th className="py-1.5 pr-3 text-left font-medium">正式建议 / 历史来源</th>
                     <th className="py-1.5 pr-3 text-left font-medium">新规则 quant_v2</th>
                     <th className="py-1.5 pr-3 text-left font-medium">一致性</th>
                   </tr>
@@ -321,10 +327,10 @@ export function QuantComparePanel({ selectedDate }: { selectedDate: string }) {
               <div>
                 <div className="mb-2 text-xs font-bold text-slate-400">R8 波动率目标缩放</div>
                 <div className="rounded-md border border-slate-800 bg-slate-950/60 p-3 text-xs leading-6 text-slate-400">
-                  <div>实现波动率：{signedPct(shadowData?.portfolio?.r8_vol_target?.realized_vol)}</div>
-                  <div>目标波动率：{signedPct(shadowData?.portfolio?.r8_vol_target?.target_vol)}</div>
+                  <div>实现波动率：{pctText(shadowData?.portfolio?.r8_vol_target?.realized_vol, 2)}</div>
+                  <div>目标波动率：{pctText(shadowData?.portfolio?.r8_vol_target?.target_vol, 2)}</div>
                   <div>缩放系数：{numText(shadowData?.portfolio?.r8_vol_target?.scale)}</div>
-                  {Number.isFinite(asNumber(shadowData?.portfolio?.r8_vol_target?.n_used)) ? (
+                  {asNullableNumber(shadowData?.portfolio?.r8_vol_target?.n_used) !== null ? (
                     <div>样本：n={asNumber(shadowData!.portfolio!.r8_vol_target!.n_used).toFixed(0)}</div>
                   ) : null}
                   {text(shadowData?.portfolio?.r8_vol_target?.weights_basis, "") ? (
@@ -341,14 +347,15 @@ export function QuantComparePanel({ selectedDate }: { selectedDate: string }) {
       </Card>
 
       <Card className="p-4">
-        <SectionTitle title="R2 命中率与校准" meta={`明线 T+1/T+5 · 暗线季度单列 · n<${MIN_SAMPLES} 置灰`} />
+        <SectionTitle title="R2 命中率与校准" meta={`明线 T+1 / T+5 / T+20 · 暗线季度单列 · n<${MIN_SAMPLES} 置灰`} />
+        <p className="mb-2 text-xs leading-5 text-slate-400">只统计已结算的方向信号。减仓按相反方向计分，持有不计命中。结果未扣交易费用，不能作为组合收益。</p>
         {statsReady ? (
           <div className="space-y-3">
             {Object.keys(ruleSetSummary).length ? (
               <div className="flex flex-wrap gap-2 text-xs text-slate-500">
                 {Object.entries(ruleSetSummary).map(([ruleSet, summary]) => (
                   <span key={ruleSet} className="rounded-md border border-slate-800 bg-slate-950/60 px-2 py-1">
-                    {ruleSet}：已结算信号 {asNumber(summary?.n_scored_signals ?? summary?.n_directional).toFixed(0)}
+                    {ruleSet}：已评分 {numText(summary?.n_scored_signals ?? summary?.n_directional, 0)} 条 · {numText(summary?.n_dates, 0)} 个决策日
                   </span>
                 ))}
               </div>
@@ -365,9 +372,9 @@ export function QuantComparePanel({ selectedDate }: { selectedDate: string }) {
                       <th className="py-1.5 pr-3 text-left font-medium">档位</th>
                       <th className="py-1.5 pr-3 text-left font-medium">类别</th>
                       <th className="py-1.5 pr-3 text-left font-medium">horizon</th>
-                      <th className="py-1.5 pr-3 text-right font-medium">n</th>
+                      <th className="py-1.5 pr-3 text-right font-medium">样本 / 天</th>
                       <th className="py-1.5 pr-3 text-right font-medium">命中率</th>
-                      <th className="py-1.5 pr-3 text-right font-medium">平均超额%</th>
+                      <th className="py-1.5 pr-3 text-right font-medium">方向超额（%）</th>
                       <th className="py-1.5 pr-3 text-right font-medium">IR</th>
                       <th className="py-1.5 pr-3 text-right font-medium">ECE</th>
                       <th className="py-1.5 pr-3" />

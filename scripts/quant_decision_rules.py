@@ -85,13 +85,28 @@ def load_decision_mode(agent_home: str | Path) -> str:
     return mode if mode in {"legacy", "quant_v2"} else "legacy"
 
 
+def read_quant_evidence(path: Path, report_date: str) -> dict[str, Any]:
+    """Standalone research can read older snapshots, live stages must agree on run ID."""
+    from common import load_json_if_exists
+    try:
+        payload = load_json_if_exists(path)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(payload, dict) or payload.get("report_date", report_date) != report_date:
+        return {}
+    run_id = os.environ.get("OKRA_ANALYSIS_RUN_ID")
+    if run_id and (payload.get("run_id") != run_id or payload.get("report_date") != report_date):
+        return {}
+    if payload.get("status", "ok") not in {"ok", "degraded"}:
+        return {}
+    return payload
+
+
 def load_decision_shadow(agent_home: str | Path, report_date: str) -> dict[str, Any] | None:
     """读取 db/decision_shadow/<date>.json；不存在/损坏/状态非 ok 返回 None。"""
-    from common import decision_shadow_path, load_json_if_exists
+    from common import decision_shadow_path
 
-    payload = load_json_if_exists(decision_shadow_path(Path(agent_home), report_date))
-    if not isinstance(payload, dict):
-        return None
+    payload = read_quant_evidence(decision_shadow_path(Path(agent_home), report_date), report_date)
     if str(payload.get("status", "") or "") != "ok":
         return None
     funds = payload.get("funds")

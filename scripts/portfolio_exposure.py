@@ -285,6 +285,7 @@ def analyze_portfolio_exposure(portfolio: dict, strategy: dict | None = None) ->
         "by_market_bucket": market_summary,
         "by_category": category_summary,
         "by_management_company": company_summary,
+        "fund_summary": fund_summary,
         "by_strategy_bucket": strategy_bucket_summary,
         "strategy_bucket_labels": STRATEGY_BUCKET_LABELS,
         "strategy_bucket_members": _strategy_members(funds, total_value),

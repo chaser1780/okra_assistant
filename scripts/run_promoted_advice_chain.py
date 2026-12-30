@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import json
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,7 @@ from common import (
     project_relative_path,
     resolve_agent_home,
     resolve_date,
-    timestamp_now,
+    shanghai_now,
     validated_advice_path,
 )
 from decision_ledger import build_and_write_decisions
@@ -95,12 +96,6 @@ def write_official_outputs(
         "aggregate_degraded_ok": False,
         "failed_agents": [],
     }
-    paths = {
-        "committee_advice": dump_json(committee_advice_path(agent_home, report_date), advice),
-        "llm_raw": dump_json(llm_raw_path(agent_home, report_date), raw_payload),
-        "llm_advice": dump_json(llm_advice_path(agent_home, report_date), advice),
-        "committee_decision_bundle": dump_json(committee_decision_bundle_path(agent_home, report_date), committee_bundle),
-    }
     validated = build_validated_payload(
         agent_home,
         report_date,
@@ -109,6 +104,14 @@ def write_official_outputs(
         committee_bundle=committee_bundle,
         basis=basis,
     )
+    validated["analysis_run_id"] = os.environ.get("OKRA_ANALYSIS_RUN_ID", "")
+    # Validate all constraints before replacing any current recommendation.
+    paths = {
+        "committee_advice": dump_json(committee_advice_path(agent_home, report_date), advice),
+        "llm_raw": dump_json(llm_raw_path(agent_home, report_date), raw_payload),
+        "llm_advice": dump_json(llm_advice_path(agent_home, report_date), advice),
+        "committee_decision_bundle": dump_json(committee_decision_bundle_path(agent_home, report_date), committee_bundle),
+    }
     paths["validated_advice"] = dump_json(validated_advice_path(agent_home, report_date), validated)
     decisions = build_and_write_decisions(agent_home, report_date)
     paths["decisions"] = decisions_path(agent_home, report_date)
@@ -188,7 +191,8 @@ def run_chain(
     use_rag: bool = False,
     debate_mode: str = "llm",
 ) -> tuple[Path, dict[str, Any]]:
-    generated_at = generated_at or timestamp_now()
+    fixed_cutoff = generated_at
+    generated_at = generated_at or shanghai_now().isoformat(timespec="seconds")
     is_mock = debate_mode != "llm"
     llm_model = str(load_llm_config(agent_home).get("model", "") or "")
     ensure_layout(agent_home)
@@ -220,9 +224,13 @@ def run_chain(
         basis=frozen_basis,
     )
     try:
-        capture = capture_decision_snapshot(agent_home, report_date, generated_at)
+        # The archive includes the validated outputs. Capture the actual completion
+        # instant for live decisions and preserve the explicit cutoff for replays.
+        cutoff = fixed_cutoff or shanghai_now().isoformat(timespec="seconds")
+        capture = capture_decision_snapshot(agent_home, report_date, cutoff)
         replay_snapshot_capture = {
             "status": "captured",
+            "decision_cutoff": cutoff,
             "snapshot_id": capture["snapshot_id"],
             "snapshot_path": capture["snapshot_path"],
             "manifest_candidate_path": capture["manifest_candidate_path"],
@@ -249,6 +257,13 @@ def run_chain(
         llm_model=llm_model,
         is_mock=is_mock,
     )
+    status["run_id"] = os.environ.get("OKRA_ANALYSIS_RUN_ID", "")
+    status["published_at"] = shanghai_now().isoformat(timespec="seconds")
+    try:
+        from decision_settlement import publish_comparison
+        status["comparison_status"] = publish_comparison(agent_home, report_date, status)
+    except (ValueError, TypeError, OSError, KeyError) as error:
+        status["comparison_status"] = f"failed:{type(error).__name__}"
     path = dump_json(run_status_path(agent_home, report_date), status)
     return path, status
 

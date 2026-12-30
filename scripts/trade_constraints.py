@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from common import iter_actual_trade_items
+from common import iter_actual_trade_items, fund_nav_history_path, load_json_if_exists
 
 
 def parse_date(value: str) -> datetime.date:
@@ -75,6 +75,8 @@ def infer_default_redeem_fee_rate(fund: dict) -> float:
 def iter_trade_items(agent_home: Path) -> list[dict]:
     items: list[dict] = []
     for item in iter_actual_trade_items(agent_home):
+        if item.get("status") in {"failed", "canceled"}:
+            continue
         operation = str(item.get("operation_type", "") or "")
         if operation == "convert":
             items.append(
@@ -134,6 +136,37 @@ def locked_amount_from_recent_trades(agent_home: Path, fund_code: str, report_da
     return round(max(0.0, recent_buys - recent_sells), 2)
 
 
+def with_product_status(home: Path, fund: dict, day: str) -> dict:
+    """Latest disclosed status through the decision day. Explicit restrictions take priority."""
+    history = load_json_if_exists(fund_nav_history_path(home, fund["fund_code"]))
+    latest = max((r for r in history.get("items", []) if r.get("date") and r["date"] <= day),
+                 key=lambda r: r["date"], default={})
+    enriched = dict(fund)
+    for field in ("purchase_status", "redeem_status"):
+        if latest.get(field) and not enriched.get(field):
+            enriched[field] = latest[field]
+    return enriched
+
+
+def trade_block_reason(fund: dict, action: str) -> str:
+    if "allow_trade" in fund and fund["allow_trade"] is not True:
+        return "trade_disabled"
+    buy = action in {"buy", "dca", "scheduled_dca", "add", "switch_in"}
+    field = "purchase_status" if buy else "redeem_status"
+    state = str(fund.get(field) or "").strip().lower()
+    if state in {"closed", "suspended", "blocked", "disabled"} or any(
+        marker in state for marker in ("暂停", "封闭", "禁止", "不可", "停止")
+    ):
+        return field + "_blocked"
+    if buy and action in {"scheduled_dca", "dca"} and fund.get("purchase_limit") is not None:
+        limit = fund["purchase_limit"]
+        if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not float(fund.get("fixed_daily_buy_amount") or 0) <= limit:
+            return "purchase_limit"
+    if action == "switch_out" and not infer_default_conversion_supported(fund):
+        return "conversion_unsupported"
+    return ""
+
+
 def build_trade_constraints(agent_home: Path, portfolio: dict, report_date: str) -> dict[str, dict]:
     constraints: dict[str, dict] = {}
     for fund in portfolio.get("funds", []):
@@ -144,7 +177,10 @@ def build_trade_constraints(agent_home: Path, portfolio: dict, report_date: str)
         conversion_supported = infer_default_conversion_supported(fund)
         redeem_fee_rate = infer_default_redeem_fee_rate(fund)
         current_value = float(fund.get("current_value", 0.0))
-        locked_amount = min(current_value, locked_amount_from_recent_trades(agent_home, fund["fund_code"], report_date, min_hold_days))
+        locked_amount = min(current_value, max(
+            float(fund.get("locked_amount") or 0.0),
+            locked_amount_from_recent_trades(agent_home, fund["fund_code"], report_date, min_hold_days),
+        ))
         available_to_sell = round(max(0.0, current_value - locked_amount), 2)
         notes = []
         if locked_amount > 0:
@@ -167,7 +203,7 @@ def build_trade_constraints(agent_home: Path, portfolio: dict, report_date: str)
             status = str(trade.get("status", "") or "").lower()
             if not status:
                 continue
-            if status in {"settled", "canceled", "failed"}:
+            if status in {"settled", "simulated", "canceled", "failed"}:
                 continue
             delayed_sell_proceeds += float(trade.get("amount", 0.0) or 0.0)
         constraints[fund["fund_code"]] = {

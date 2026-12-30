@@ -12,7 +12,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from common import actual_trade_dir, add_trading_days, dump_json, load_json, load_llm_config, load_review_config, project_relative_path, resolve_agent_home, resolve_date, timestamp_now
+from research_policy import verified_publication
+from common import TradingCalendarUnavailableError, review_result_path, load_json_if_exists, actual_trade_dir, add_trading_days, dump_json, load_json, load_llm_config, load_review_config, project_relative_path, resolve_agent_home, resolve_date, timestamp_now
 from common import (
     committee_advice_path,
     committee_decision_bundle_path,
@@ -101,6 +102,7 @@ def _promoted_run_matches_request(agent_home: Path, report_date: str, extra_args
         return False
     return bool(
         status.get("status") == "ok"
+        and (not os.environ.get("OKRA_ANALYSIS_RUN_ID") or status.get("run_id") == os.environ["OKRA_ANALYSIS_RUN_ID"])
         and status.get("report_date") == report_date
         and status.get("summary", {}).get("promoted_run_passed") is True
         and status.get("is_mock") is expected_mock
@@ -170,6 +172,8 @@ STEP_OUTPUT_CHECKS = {
             _fixed_path(legacy_portfolio_path),
             _fixed_path(long_memory_export_path),
             _config_path("strategy.toml"),
+            _config_path("quant.toml"),
+            _config_path("simulation.toml"),
             _config_path("llm.toml"),
             _project_path("scripts", "run_promoted_advice_chain.py"),
             _project_path("scripts", "build_layered_seed.py"),
@@ -494,6 +498,11 @@ def run_nightly_quant(agent_home: Path, report_date: str, record_step=None) -> d
     timings: dict[str, float] = {}
     if os.environ.get("OKRA_QUANT_DISABLE", "") == "1":
         return timings
+    if not load_review_config(agent_home).get("review", {}).get("enabled", True):
+        return timings
+    # Do not publish downstream statistics from an incomplete settlement pass.
+    timings["decision_settlement.py"] = run_step("decision_settlement.py", agent_home, report_date, False,
+                                                 step_label="settle_due_signals", record_step=record_step)
     for script_name, label in (
         ("build_signal_stats.py", "nightly_signal_stats"),
         ("sync_signal_memory.py", "nightly_sync_signal_memory"),
@@ -533,6 +542,11 @@ def run_intraday(
     )
     # quant 数据取数（可选、失败不阻断）。
     timings.update(run_quant_pipeline(agent_home, report_date, record_step=record_step))
+    if not demo and not llm_mock and (agent_home / "db" / "decision_cohorts").is_dir():
+        try:
+            timings.update(run_nightly_quant(agent_home, report_date, record_step=record_step))
+        except Exception as exc:
+            print(f">>> QUANT_DEGRADED settlement: {exc}", flush=True)
     timings.update(
         run_parallel_steps(
             [
@@ -627,11 +641,30 @@ def due_review_jobs(agent_home: Path, review_date: str) -> list[dict]:
 
     jobs: list[dict] = []
     for base_date in sorted(candidate_dates):
-        has_advice = (validated_dir / f"{base_date}.json").exists()
+        advice_path = validated_dir / f"{base_date}.json"
+        has_advice = advice_path.exists()
+        run = load_json_if_exists(_promoted_run_status_path(agent_home, base_date))
+        advice = load_json_if_exists(advice_path) if has_advice else {}
+        versioned = bool(run.get("run_id") or advice.get("analysis_run_id"))
+        if versioned:
+            has_advice = bool(verified_publication(base_date, run, advice))
         has_execution = (trade_dir / f"{base_date}.json").exists()
         for horizon in horizons:
-            due_date = add_business_days(base_date, horizon, agent_home=agent_home)
-            if due_date != review_date:
+            if base_date > review_date:
+                continue
+            try:
+                due_date = add_business_days(base_date, horizon, agent_home=agent_home)
+            except TradingCalendarUnavailableError:
+                continue
+            if due_date > review_date:
+                continue
+            advice_due = has_advice and due_date == review_date
+            execution_due = has_execution and due_date == review_date
+            if versioned and has_advice and horizon > 0:
+                existing = load_json_if_exists(review_result_path(agent_home, base_date, horizon))
+                advice_due = (existing.get("analysis_run_id") != run["run_id"]
+                              or existing.get("settlement_status") != "settled")
+            if not (advice_due or execution_due):
                 continue
             jobs.append(
                 {
@@ -639,8 +672,8 @@ def due_review_jobs(agent_home: Path, review_date: str) -> list[dict]:
                     "review_date": review_date,
                     "horizon": horizon,
                     "label": f"review_{base_date}_T{horizon}",
-                    "has_advice": has_advice,
-                    "has_execution": has_execution,
+                    "has_advice": advice_due,
+                    "has_execution": execution_due,
                 }
             )
     jobs.sort(key=lambda item: (item["horizon"], item["base_date"]))
@@ -661,8 +694,10 @@ def run_nightly(agent_home: Path, report_date: str, demo: bool, resume_existing:
         )
     )
     timings["revalue_portfolio_official_nav.py"] = run_step("revalue_portfolio_official_nav.py", agent_home, report_date, False, record_step=record_step)
-    # 夜间 quant 学习步骤（可选、失败不阻断）。
-    timings.update(run_nightly_quant(agent_home, report_date, record_step=record_step))
+    if not demo and os.environ.get("OKRA_QUANT_DISABLE") != "1":
+        for name in ("fetch_fund_nav_history.py", "fetch_benchmark_history.py"):
+            timings[name] = run_step(name, agent_home, report_date, False, extra_args=["--incremental"], record_step=record_step)
+        timings.update(run_nightly_quant(agent_home, report_date, record_step=record_step))
     timings["run_learning_cycle.py"] = maybe_run_step(
         "run_learning_cycle.py",
         agent_home,
